@@ -4,7 +4,10 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	csiv1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
+
+	"github.com/stakater/Reloader/internal/pkg/cilium"
 )
 
 func TestHasher_HashConfigMap(t *testing.T) {
@@ -275,5 +278,68 @@ func TestHashSecretProviderClassEmpty(t *testing.T) {
 	want := h.computeSHA("SecretProviderClassName=empty")
 	if got != want {
 		t.Fatalf("HashSecretProviderClass(empty) = %q, want %q", got, want)
+	}
+}
+
+func TestHashCiliumNodeConfig(t *testing.T) {
+	h := NewHasher()
+	spec := cilium.CiliumNodeConfigSpec{
+		Defaults: map[string]string{
+			"enable-bgp-control-plane": "true",
+			"enable-l7-proxy":          "false",
+		},
+		NodeSelector: &metav1.LabelSelector{
+			MatchLabels: map[string]string{"k8s:io.cilium.k8s.policy.cluster": "default"},
+		},
+	}
+
+	// Expected = SHA1 hex of the sorted, ';'-joined string.
+	expectedInput := "NodeSelector=matchLabels:k8s:io.cilium.k8s.policy.cluster=default;enable-bgp-control-plane=true;enable-l7-proxy=false"
+	if got, want := h.HashCiliumNodeConfig(spec), h.computeSHA(expectedInput); got != want {
+		t.Fatalf("HashCiliumNodeConfig = %q, want %q", got, want)
+	}
+
+	// Order independence: shuffling defaults must not change the hash.
+	reordered := cilium.CiliumNodeConfigSpec{
+		Defaults: map[string]string{
+			"enable-l7-proxy":          "false",
+			"enable-bgp-control-plane": "true",
+		},
+		NodeSelector: spec.NodeSelector,
+	}
+	if h.HashCiliumNodeConfig(reordered) != h.HashCiliumNodeConfig(spec) {
+		t.Fatal("hash not order-independent")
+	}
+}
+
+func TestHashCiliumNodeConfigChanges(t *testing.T) {
+	h := NewHasher()
+	base := cilium.CiliumNodeConfigSpec{
+		Defaults:     map[string]string{"enable-l7-proxy": "true"},
+		NodeSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"node": "a"}},
+	}
+
+	if h.HashCiliumNodeConfig(base) == h.HashCiliumNodeConfig(cilium.CiliumNodeConfigSpec{
+		Defaults:     map[string]string{"enable-l7-proxy": "false"},
+		NodeSelector: base.NodeSelector,
+	}) {
+		t.Fatal("changing a default must change the hash")
+	}
+
+	if h.HashCiliumNodeConfig(base) == h.HashCiliumNodeConfig(cilium.CiliumNodeConfigSpec{
+		Defaults:     base.Defaults,
+		NodeSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"node": "b"}},
+	}) {
+		t.Fatal("changing the node selector must change the hash")
+	}
+
+	// A nil selector and an empty selector hash the same, and both differ from
+	// a populated selector.
+	empty := h.HashCiliumNodeConfig(cilium.CiliumNodeConfigSpec{Defaults: base.Defaults})
+	if empty != h.HashCiliumNodeConfig(cilium.CiliumNodeConfigSpec{Defaults: base.Defaults, NodeSelector: &metav1.LabelSelector{}}) {
+		t.Fatal("nil and empty node selectors should hash the same")
+	}
+	if empty == h.HashCiliumNodeConfig(base) {
+		t.Fatal("an empty node selector must differ from a populated one")
 	}
 }

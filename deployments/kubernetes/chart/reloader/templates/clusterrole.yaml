@@ -123,6 +123,16 @@ rules:
       - get
       - watch
 {{- end}}
+{{- if .Values.reloader.enableCiliumNodeConfigIntegration }}
+  - apiGroups:
+      - "cilium.io"
+    resources:
+      - ciliumnodeconfigs
+    verbs:
+      - list
+      - get
+      - watch
+{{- end}}
   - apiGroups:
       - ""
       - "events.k8s.io"

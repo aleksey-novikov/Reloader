@@ -9,6 +9,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	csiv1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
 
+	"github.com/stakater/Reloader/internal/pkg/cilium"
 	"github.com/stakater/Reloader/pkg/config"
 )
 
@@ -982,5 +983,51 @@ func TestSecretProviderClassPodStatusPredicates(t *testing.T) {
 	// Type-assertion failure (wrong object type) must be rejected, not panic.
 	if p.Update(event.UpdateEvent{ObjectOld: &corev1.ConfigMap{}, ObjectNew: &corev1.ConfigMap{}}) {
 		t.Fatal("UpdateFunc should return false when objects are not SPCPS")
+	}
+}
+
+func TestCiliumNodeConfigPredicates(t *testing.T) {
+	cfg := config.NewDefault()
+	p := CiliumNodeConfigPredicates(cfg, NewHasher())
+
+	oldObj := &cilium.CiliumNodeConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "cnc", Namespace: "default"},
+		Spec: cilium.CiliumNodeConfigSpec{
+			Defaults: map[string]string{"enable-l7-proxy": "true"},
+		},
+	}
+	changed := oldObj.DeepCopy()
+	changed.Spec.Defaults["enable-l7-proxy"] = "false"
+
+	if p.Create(event.CreateEvent{Object: oldObj}) {
+		t.Fatal("CreateFunc should return false by default")
+	}
+	if p.Delete(event.DeleteEvent{Object: oldObj}) {
+		t.Fatal("DeleteFunc should return false by default")
+	}
+	if !p.Update(event.UpdateEvent{ObjectOld: oldObj, ObjectNew: changed}) {
+		t.Fatal("UpdateFunc should return true on changed defaults")
+	}
+	if p.Update(event.UpdateEvent{ObjectOld: oldObj, ObjectNew: oldObj.DeepCopy()}) {
+		t.Fatal("UpdateFunc should return false on unchanged spec")
+	}
+
+	// A label/metadata-only change must not trigger a reload.
+	labelOnly := oldObj.DeepCopy()
+	labelOnly.Labels = map[string]string{"unrelated": "changed"}
+	if p.Update(event.UpdateEvent{ObjectOld: oldObj, ObjectNew: labelOnly}) {
+		t.Fatal("UpdateFunc should return false on a label-only change")
+	}
+
+	// Wrong object types must be rejected, not panic.
+	if p.Update(event.UpdateEvent{ObjectOld: &corev1.ConfigMap{}, ObjectNew: &corev1.ConfigMap{}}) {
+		t.Fatal("UpdateFunc should return false when objects are not CiliumNodeConfigs")
+	}
+
+	// Deletion reloads only when configured to.
+	deleteCfg := config.NewDefault()
+	deleteCfg.ReloadOnDelete = true
+	if !CiliumNodeConfigPredicates(deleteCfg, NewHasher()).Delete(event.DeleteEvent{Object: oldObj}) {
+		t.Fatal("DeleteFunc should return true when reload-on-delete is set")
 	}
 }

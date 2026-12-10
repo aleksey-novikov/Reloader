@@ -450,6 +450,52 @@ func TestMatcherSecretProviderClassExcluded(t *testing.T) {
 	}
 }
 
+func TestMatcherCiliumNodeConfigExplicit(t *testing.T) {
+	cfg := config.NewDefault()
+	m := NewMatcher(cfg)
+	res := m.ShouldReload(MatchInput{
+		ResourceName: "my-cnc",
+		ResourceType: ResourceTypeCiliumNodeConfig,
+		WorkloadAnnotations: map[string]string{
+			"ciliumnodeconfig.reloader.stakater.com/reload": "my-cnc",
+		},
+	})
+	if !res.ShouldReload || res.AutoReload {
+		t.Fatalf("explicit CiliumNodeConfig reload: got %+v", res)
+	}
+}
+
+func TestMatcherCiliumNodeConfigAuto(t *testing.T) {
+	cfg := config.NewDefault()
+	m := NewMatcher(cfg)
+	res := m.ShouldReload(MatchInput{
+		ResourceName: "my-cnc",
+		ResourceType: ResourceTypeCiliumNodeConfig,
+		WorkloadAnnotations: map[string]string{
+			"ciliumnodeconfig.reloader.stakater.com/auto": "true",
+		},
+	})
+	if !res.ShouldReload || !res.AutoReload {
+		t.Fatalf("auto CiliumNodeConfig reload: got %+v", res)
+	}
+}
+
+func TestMatcherCiliumNodeConfigExcluded(t *testing.T) {
+	cfg := config.NewDefault()
+	m := NewMatcher(cfg)
+	res := m.ShouldReload(MatchInput{
+		ResourceName: "my-cnc",
+		ResourceType: ResourceTypeCiliumNodeConfig,
+		WorkloadAnnotations: map[string]string{
+			"ciliumnodeconfig.reloader.stakater.com/auto":            "true",
+			"ciliumnodeconfigs.exclude.reloader.stakater.com/reload": "my-cnc",
+		},
+	})
+	if res.ShouldReload {
+		t.Fatalf("excluded CiliumNodeConfig should not reload: got %+v", res)
+	}
+}
+
 // TestMatcher_PrecedenceOrder verifies the correct order of precedence:
 // 1. Ignore annotation → skip
 // 2. Exclude annotation → skip

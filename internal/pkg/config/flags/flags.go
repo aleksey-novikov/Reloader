@@ -56,6 +56,12 @@ func BindFlags(fs *pflag.FlagSet, cfg *config.Config) {
 		"Enable CSI SecretProviderClass integration (requires secrets-store CSI driver CRDs)",
 	)
 
+	// Cilium integration
+	fs.Bool(
+		"enable-cilium-node-config-integration", cfg.CiliumNodeConfigIntegrationEnabled,
+		"Enable Cilium CiliumNodeConfig integration (requires Cilium CRDs)",
+	)
+
 	// Event watching
 	fs.String(
 		"reload-on-create", "false",
@@ -206,6 +212,18 @@ func BindFlags(fs *pflag.FlagSet, cfg *config.Config) {
 		"Annotation to exclude named secret provider classes (CSI) from triggering reloads",
 	)
 	fs.String(
+		"ciliumnodeconfig-auto-annotation", cfg.Annotations.CiliumNodeConfigAuto,
+		"Annotation to detect changes in cilium node configs",
+	)
+	fs.String(
+		"ciliumnodeconfig-annotation", cfg.Annotations.CiliumNodeConfigReload,
+		"Annotation to detect changes in cilium node configs, specified by name",
+	)
+	fs.String(
+		"ciliumnodeconfig-exclude-annotation", cfg.Annotations.CiliumNodeConfigExclude,
+		"Annotation to exclude named cilium node configs from triggering reloads",
+	)
+	fs.String(
 		"auto-search-annotation", cfg.Annotations.Search,
 		"Annotation to detect changes in configmaps or secrets tagged with special match annotation",
 	)
@@ -284,6 +302,7 @@ func ApplyFlags(cfg *config.Config, log logr.Logger) error {
 	cfg.EnableHA = v.GetBool("enable-ha")
 	cfg.EnablePProf = v.GetBool("enable-pprof")
 	cfg.CSIIntegrationEnabled = v.GetBool("enable-csi-integration")
+	cfg.CiliumNodeConfigIntegrationEnabled = v.GetBool("enable-cilium-node-config-integration")
 
 	// Boolean string flags (legacy format: "true"/"false" strings)
 	cfg.ArgoRolloutsEnabled = parseBoolString(v.GetString("is-Argo-Rollouts"))
@@ -337,6 +356,9 @@ func ApplyFlags(cfg *config.Config, log logr.Logger) error {
 	cfg.Annotations.SecretProviderClassAuto = v.GetString("secretproviderclass-auto-annotation")
 	cfg.Annotations.SecretProviderClassReload = v.GetString("secretproviderclass-annotation")
 	cfg.Annotations.SecretProviderClassExclude = v.GetString("secretproviderclass-exclude-annotation")
+	cfg.Annotations.CiliumNodeConfigAuto = v.GetString("ciliumnodeconfig-auto-annotation")
+	cfg.Annotations.CiliumNodeConfigReload = v.GetString("ciliumnodeconfig-annotation")
+	cfg.Annotations.CiliumNodeConfigExclude = v.GetString("ciliumnodeconfig-exclude-annotation")
 	cfg.Annotations.Search = v.GetString("auto-search-annotation")
 	cfg.Annotations.Match = v.GetString("search-match-annotation")
 	cfg.Annotations.Ignore = v.GetString("ignore-annotation")

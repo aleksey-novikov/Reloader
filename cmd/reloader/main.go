@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/discovery"
 	controllerruntime "sigs.k8s.io/controller-runtime"
 
+	"github.com/stakater/Reloader/internal/pkg/cilium"
 	"github.com/stakater/Reloader/internal/pkg/config/flags"
 	"github.com/stakater/Reloader/internal/pkg/controller"
 	"github.com/stakater/Reloader/internal/pkg/csi"
@@ -134,7 +135,31 @@ func run(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	controller.AddOptionalSchemes(cfg.ArgoRolloutsEnabled, cfg.DeploymentConfigEnabled, cfg.CSIIntegrationEnabled)
+	// Cilium: same gating as CSI - the flag alone is not enough. If the flag is
+	// set but the Cilium CRDs are missing, log and disable so the watch is not
+	// added (controller-runtime would crash on an absent CRD).
+	var ciliumAPIVersion string
+	if cfg.CiliumNodeConfigIntegrationEnabled {
+		if discoveryClient == nil {
+			log.Info("Disabling CiliumNodeConfig integration: Cilium CRDs not detected")
+			cfg.CiliumNodeConfigIntegrationEnabled = false
+		} else {
+			version, ok := cilium.DetectAPIVersion(discoveryClient, log)
+			if !ok {
+				log.Info("Disabling CiliumNodeConfig integration: Cilium CRDs not detected")
+				cfg.CiliumNodeConfigIntegrationEnabled = false
+			} else {
+				ciliumAPIVersion = version
+			}
+		}
+	}
+
+	controller.AddOptionalSchemes(
+		cfg.ArgoRolloutsEnabled,
+		cfg.DeploymentConfigEnabled,
+		cfg.CSIIntegrationEnabled,
+		ciliumAPIVersion,
+	)
 
 	mgr, err := controller.NewManager(
 		controller.ManagerOptions{

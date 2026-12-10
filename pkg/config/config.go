@@ -26,18 +26,19 @@ const (
 
 // Config holds all configuration for Reloader.
 type Config struct {
-	Annotations             AnnotationConfig    `json:"annotations"`
-	AutoReloadAll           bool                `json:"autoReloadAll"`
-	ReloadStrategy          ReloadStrategy      `json:"reloadStrategy"`
-	ArgoRolloutsEnabled     bool                `json:"argoRolloutsEnabled"`
-	ArgoRolloutStrategy     ArgoRolloutStrategy `json:"argoRolloutStrategy"`
-	DeploymentConfigEnabled bool                `json:"deploymentConfigEnabled"`
-	CSIIntegrationEnabled   bool                `json:"csiIntegrationEnabled"`
-	ReloadOnCreate          bool                `json:"reloadOnCreate"`
-	ReloadOnDelete          bool                `json:"reloadOnDelete"`
-	SyncAfterRestart        bool                `json:"syncAfterRestart"`
-	EnableHA                bool                `json:"enableHA"`
-	WebhookURL              string              `json:"webhookUrl,omitempty"`
+	Annotations                        AnnotationConfig    `json:"annotations"`
+	AutoReloadAll                      bool                `json:"autoReloadAll"`
+	ReloadStrategy                     ReloadStrategy      `json:"reloadStrategy"`
+	ArgoRolloutsEnabled                bool                `json:"argoRolloutsEnabled"`
+	ArgoRolloutStrategy                ArgoRolloutStrategy `json:"argoRolloutStrategy"`
+	DeploymentConfigEnabled            bool                `json:"deploymentConfigEnabled"`
+	CSIIntegrationEnabled              bool                `json:"csiIntegrationEnabled"`
+	CiliumNodeConfigIntegrationEnabled bool                `json:"ciliumNodeConfigIntegrationEnabled"`
+	ReloadOnCreate                     bool                `json:"reloadOnCreate"`
+	ReloadOnDelete                     bool                `json:"reloadOnDelete"`
+	SyncAfterRestart                   bool                `json:"syncAfterRestart"`
+	EnableHA                           bool                `json:"enableHA"`
+	WebhookURL                         string              `json:"webhookUrl,omitempty"`
 
 	IgnoredResources         []string          `json:"ignoredResources,omitempty"`
 	IgnoredWorkloads         []string          `json:"ignoredWorkloads,omitempty"`
@@ -73,6 +74,9 @@ type AnnotationConfig struct {
 	SecretProviderClassAuto    string `json:"secretProviderClassAuto"`
 	SecretProviderClassReload  string `json:"secretProviderClassReload"`
 	SecretProviderClassExclude string `json:"secretProviderClassExclude"`
+	CiliumNodeConfigAuto       string `json:"ciliumNodeConfigAuto"`
+	CiliumNodeConfigReload     string `json:"ciliumNodeConfigReload"`
+	CiliumNodeConfigExclude    string `json:"ciliumNodeConfigExclude"`
 	Ignore                     string `json:"ignore"`
 	Search                     string `json:"search"`
 	Match                      string `json:"match"`
@@ -106,30 +110,31 @@ type LeaderElectionConfig struct {
 // NewDefault creates a Config with default values.
 func NewDefault() *Config {
 	return &Config{
-		Annotations:             DefaultAnnotations(),
-		AutoReloadAll:           false,
-		ReloadStrategy:          ReloadStrategyEnvVars,
-		ArgoRolloutsEnabled:     false,
-		ArgoRolloutStrategy:     ArgoRolloutStrategyRollout,
-		DeploymentConfigEnabled: false,
-		CSIIntegrationEnabled:   false,
-		ReloadOnCreate:          false,
-		ReloadOnDelete:          false,
-		SyncAfterRestart:        false,
-		EnableHA:                false,
-		WebhookURL:              "",
-		IgnoredResources:        []string{},
-		IgnoredWorkloads:        []string{},
-		IgnoredNamespaces:       []string{},
-		NamespaceSelectors:      []labels.Selector{},
-		ResourceSelectors:       []labels.Selector{},
-		LogFormat:               "",
-		LogLevel:                "info",
-		MetricsAddr:             ":9090",
-		HealthAddr:              ":8080",
-		EnablePProf:             false,
-		PProfAddr:               ":6060",
-		Alerting:                AlertingConfig{},
+		Annotations:                        DefaultAnnotations(),
+		AutoReloadAll:                      false,
+		ReloadStrategy:                     ReloadStrategyEnvVars,
+		ArgoRolloutsEnabled:                false,
+		ArgoRolloutStrategy:                ArgoRolloutStrategyRollout,
+		DeploymentConfigEnabled:            false,
+		CSIIntegrationEnabled:              false,
+		CiliumNodeConfigIntegrationEnabled: false,
+		ReloadOnCreate:                     false,
+		ReloadOnDelete:                     false,
+		SyncAfterRestart:                   false,
+		EnableHA:                           false,
+		WebhookURL:                         "",
+		IgnoredResources:                   []string{},
+		IgnoredWorkloads:                   []string{},
+		IgnoredNamespaces:                  []string{},
+		NamespaceSelectors:                 []labels.Selector{},
+		ResourceSelectors:                  []labels.Selector{},
+		LogFormat:                          "",
+		LogLevel:                           "info",
+		MetricsAddr:                        ":9090",
+		HealthAddr:                         ":8080",
+		EnablePProf:                        false,
+		PProfAddr:                          ":6060",
+		Alerting:                           AlertingConfig{},
 		LeaderElection: LeaderElectionConfig{
 			LockName:        "reloader-leader-election",
 			LeaseDuration:   15 * time.Second,
@@ -156,6 +161,9 @@ func DefaultAnnotations() AnnotationConfig {
 		SecretProviderClassAuto:    "secretproviderclass.reloader.stakater.com/auto",
 		SecretProviderClassReload:  "secretproviderclass.reloader.stakater.com/reload",
 		SecretProviderClassExclude: "secretproviderclasses.exclude.reloader.stakater.com/reload",
+		CiliumNodeConfigAuto:       "ciliumnodeconfig.reloader.stakater.com/auto",
+		CiliumNodeConfigReload:     "ciliumnodeconfig.reloader.stakater.com/reload",
+		CiliumNodeConfigExclude:    "ciliumnodeconfigs.exclude.reloader.stakater.com/reload",
 		Ignore:                     "reloader.stakater.com/ignore",
 		Search:                     "reloader.stakater.com/search",
 		Match:                      "reloader.stakater.com/match",

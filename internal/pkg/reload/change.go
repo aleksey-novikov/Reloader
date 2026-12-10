@@ -4,6 +4,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	csiv1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
 
+	"github.com/stakater/Reloader/internal/pkg/cilium"
 	"github.com/stakater/Reloader/pkg/matcher"
 )
 
@@ -81,4 +82,28 @@ func (c SecretProviderClassChange) GetResourceType() matcher.ResourceType {
 }
 func (c SecretProviderClassChange) ComputeHash(h *Hasher) string {
 	return h.HashSecretProviderClass(c.Status)
+}
+
+// CiliumNodeConfigChange represents a change event triggered by a
+// CiliumNodeConfig update. Annotations refer to the CiliumNodeConfig object.
+type CiliumNodeConfigChange struct {
+	Name        string
+	Namespace   string
+	Annotations map[string]string
+	Spec        cilium.CiliumNodeConfigSpec
+	EventType   EventType
+}
+
+func (c CiliumNodeConfigChange) IsNil() bool             { return c.Name == "" }
+func (c CiliumNodeConfigChange) GetEventType() EventType { return c.EventType }
+func (c CiliumNodeConfigChange) GetName() string         { return c.Name }
+func (c CiliumNodeConfigChange) GetNamespace() string    { return c.Namespace }
+func (c CiliumNodeConfigChange) GetAnnotations() map[string]string {
+	return c.Annotations
+}
+func (c CiliumNodeConfigChange) GetResourceType() matcher.ResourceType {
+	return matcher.ResourceTypeCiliumNodeConfig
+}
+func (c CiliumNodeConfigChange) ComputeHash(h *Hasher) string {
+	return h.HashCiliumNodeConfig(c.Spec)
 }

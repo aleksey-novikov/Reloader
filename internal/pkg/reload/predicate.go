@@ -7,6 +7,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	csiv1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
 
+	"github.com/stakater/Reloader/internal/pkg/cilium"
 	"github.com/stakater/Reloader/pkg/config"
 )
 
@@ -150,6 +151,20 @@ func IgnoreAnnotationPredicate(cfg *config.Config) predicate.Predicate {
 			}
 
 			return annotations[cfg.Annotations.Ignore] != "true"
+		},
+	)
+}
+
+// CiliumNodeConfigPredicates returns predicates for filtering CiliumNodeConfig events.
+func CiliumNodeConfigPredicates(cfg *config.Config, hasher *Hasher) predicate.Predicate {
+	return resourcePredicates(
+		cfg, func(old, new client.Object) (string, string, bool) {
+			oldCilium, okOld := old.(*cilium.CiliumNodeConfig)
+			newCilium, okNew := new.(*cilium.CiliumNodeConfig)
+			if !okOld || !okNew {
+				return "", "", false
+			}
+			return hasher.HashCiliumNodeConfig(oldCilium.Spec), hasher.HashCiliumNodeConfig(newCilium.Spec), true
 		},
 	)
 }

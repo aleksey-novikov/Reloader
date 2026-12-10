@@ -10,7 +10,10 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	csiv1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
+
+	"github.com/stakater/Reloader/internal/pkg/cilium"
 )
 
 // Hasher computes content hashes for ConfigMaps and Secrets.
@@ -82,6 +85,37 @@ func (h *Hasher) HashSecretProviderClass(status csiv1.SecretProviderClassPodStat
 	values = append(values, "SecretProviderClassName="+status.SecretProviderClassName)
 	sort.Strings(values)
 	return h.computeSHA(strings.Join(values, ";"))
+}
+
+// HashCiliumNodeConfig computes a SHA1 hash of a CiliumNodeConfig spec covering
+// the node selector and the sorted defaults map.
+func (h *Hasher) HashCiliumNodeConfig(spec cilium.CiliumNodeConfigSpec) string {
+	values := make([]string, 0, len(spec.Defaults)+1)
+	values = append(values, "NodeSelector="+hashNodeSelector(spec.NodeSelector))
+	for k, v := range spec.Defaults {
+		values = append(values, k+"="+v)
+	}
+	sort.Strings(values)
+	return h.computeSHA(strings.Join(values, ";"))
+}
+
+// hashNodeSelector renders a label selector deterministically, so that changing
+// which nodes a CiliumNodeConfig applies to is detected as a change.
+func hashNodeSelector(selector *metav1.LabelSelector) string {
+	if selector == nil {
+		return ""
+	}
+
+	parts := make([]string, 0, len(selector.MatchLabels)+len(selector.MatchExpressions))
+	for k, v := range selector.MatchLabels {
+		parts = append(parts, "matchLabels:"+k+"="+v)
+	}
+	for _, expr := range selector.MatchExpressions {
+		parts = append(parts, fmt.Sprintf("matchExpressions:%s %s %s", expr.Key, expr.Operator, strings.Join(expr.Values, ",")))
+	}
+	sort.Strings(parts)
+
+	return strings.Join(parts, ",")
 }
 
 // EmptyHash returns an empty string to signal resource deletion.

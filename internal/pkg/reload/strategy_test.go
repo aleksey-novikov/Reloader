@@ -414,3 +414,12 @@ func TestEnvVarNameSecretProviderClass(t *testing.T) {
 		t.Fatalf("envVarName = %q, want %q", got, want)
 	}
 }
+
+func TestEnvVarNameCiliumNodeConfig(t *testing.T) {
+	s := NewEnvVarStrategy()
+	got := s.envVarName("my-cnc", matcher.ResourceTypeCiliumNodeConfig)
+	want := "STAKATER_MY_CNC_CILIUMNODECONFIG"
+	if got != want {
+		t.Fatalf("envVarName = %q, want %q", got, want)
+	}
+}

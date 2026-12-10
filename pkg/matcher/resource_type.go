@@ -10,6 +10,8 @@ const (
 	ResourceTypeSecret ResourceType = "secret"
 	// ResourceTypeSecretProviderClass represents a CSI SecretProviderClass resource.
 	ResourceTypeSecretProviderClass ResourceType = "secretproviderclass"
+	// ResourceTypeCiliumNodeConfig represents a Cilium CiliumNodeConfig resource.
+	ResourceTypeCiliumNodeConfig ResourceType = "ciliumnodeconfig"
 )
 
 // Kind returns the capitalized Kubernetes Kind (e.g., "ConfigMap", "Secret").
@@ -21,6 +23,8 @@ func (r ResourceType) Kind() string {
 		return "Secret"
 	case ResourceTypeSecretProviderClass:
 		return "SecretProviderClass"
+	case ResourceTypeCiliumNodeConfig:
+		return "CiliumNodeConfig"
 	default:
 		return string(r)
 	}

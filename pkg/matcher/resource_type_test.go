@@ -35,3 +35,12 @@ func TestResourceTypeSecretProviderClassKind(t *testing.T) {
 		t.Fatalf("value = %q, want secretproviderclass", ResourceTypeSecretProviderClass)
 	}
 }
+
+func TestResourceTypeCiliumNodeConfigKind(t *testing.T) {
+	if got := ResourceTypeCiliumNodeConfig.Kind(); got != "CiliumNodeConfig" {
+		t.Fatalf("Kind() = %q, want CiliumNodeConfig", got)
+	}
+	if string(ResourceTypeCiliumNodeConfig) != "ciliumnodeconfig" {
+		t.Fatalf("value = %q, want ciliumnodeconfig", ResourceTypeCiliumNodeConfig)
+	}
+}

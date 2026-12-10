@@ -159,6 +159,8 @@ func (m *Matcher) isResourceExcluded(resourceName string, resourceType ResourceT
 		excludeAnn = m.cfg.Annotations.SecretExclude
 	case ResourceTypeSecretProviderClass:
 		excludeAnn = m.cfg.Annotations.SecretProviderClassExclude
+	case ResourceTypeCiliumNodeConfig:
+		excludeAnn = m.cfg.Annotations.CiliumNodeConfigExclude
 	}
 
 	excludeList, ok := annotations[excludeAnn]
@@ -272,6 +274,8 @@ func (m *Matcher) getExplicitAnnotation(resourceType ResourceType) string {
 		return m.cfg.Annotations.SecretReload
 	case ResourceTypeSecretProviderClass:
 		return m.cfg.Annotations.SecretProviderClassReload
+	case ResourceTypeCiliumNodeConfig:
+		return m.cfg.Annotations.CiliumNodeConfigReload
 	default:
 		return ""
 	}
@@ -285,6 +289,8 @@ func (m *Matcher) getTypedAutoAnnotation(resourceType ResourceType) string {
 		return m.cfg.Annotations.SecretAuto
 	case ResourceTypeSecretProviderClass:
 		return m.cfg.Annotations.SecretProviderClassAuto
+	case ResourceTypeCiliumNodeConfig:
+		return m.cfg.Annotations.CiliumNodeConfigAuto
 	default:
 		return ""
 	}

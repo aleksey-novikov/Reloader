@@ -1,0 +1,82 @@
+suite: CiliumNodeConfig integration
+
+templates:
+  - clusterrole.yaml
+  - deployment.yaml
+
+tests:
+  - it: does not grant cilium permissions by default
+    template: clusterrole.yaml
+    set:
+      reloader:
+        watchGlobally: true
+    asserts:
+      - exists:
+          path: rules[?(@.apiGroups[0] == "cilium.io")]
+        not: true
+
+  - it: grants read-only ciliumnodeconfigs access when enabled
+    template: clusterrole.yaml
+    set:
+      reloader:
+        watchGlobally: true
+        enableCiliumNodeConfigIntegration: true
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - "cilium.io"
+            resources:
+              - ciliumnodeconfigs
+            verbs:
+              - list
+              - get
+              - watch
+
+  - it: passes the cilium integration flag to the container
+    template: deployment.yaml
+    set:
+      reloader:
+        enableCiliumNodeConfigIntegration: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--enable-cilium-node-config-integration=true"
+
+  - it: does not pass the cilium integration flag when disabled
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--enable-cilium-node-config-integration=true"
+        not: true
+
+  - it: maps custom ciliumnodeconfig annotations to flags
+    template: deployment.yaml
+    set:
+      reloader:
+        enableCiliumNodeConfigIntegration: true
+        custom_annotations:
+          ciliumnodeconfig: "my.company.com/ciliumnodeconfig"
+          ciliumnodeconfig_auto: "my.company.com/ciliumnodeconfig-auto"
+          ciliumnodeconfig_exclude: "my.company.com/ciliumnodeconfig-exclude"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--ciliumnodeconfig-annotation"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "my.company.com/ciliumnodeconfig"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--ciliumnodeconfig-auto-annotation"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "my.company.com/ciliumnodeconfig-auto"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--ciliumnodeconfig-exclude-annotation"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "my.company.com/ciliumnodeconfig-exclude"

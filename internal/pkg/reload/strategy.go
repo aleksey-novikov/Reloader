@@ -23,6 +23,8 @@ const (
 	SecretEnvVarPostfix = "SECRET"
 	// SecretProviderClassEnvVarPostfix is the postfix for SecretProviderClass environment variables.
 	SecretProviderClassEnvVarPostfix = "SECRETPROVIDERCLASS"
+	// CiliumNodeConfigEnvVarPostfix is the postfix for CiliumNodeConfig environment variables.
+	CiliumNodeConfigEnvVarPostfix = "CILIUMNODECONFIG"
 )
 
 // Strategy defines how workload restarts are triggered.
@@ -116,6 +118,8 @@ func (s *EnvVarStrategy) envVarName(resourceName string, resourceType matcher.Re
 		postfix = SecretEnvVarPostfix
 	case matcher.ResourceTypeSecretProviderClass:
 		postfix = SecretProviderClassEnvVarPostfix
+	case matcher.ResourceTypeCiliumNodeConfig:
+		postfix = CiliumNodeConfigEnvVarPostfix
 	}
 	return EnvVarPrefix + convertToEnvVarName(resourceName) + "_" + postfix
 }

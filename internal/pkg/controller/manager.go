@@ -18,6 +18,7 @@ import (
 	csiv1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
 
 	"github.com/stakater/Reloader/internal/pkg/alerting"
+	"github.com/stakater/Reloader/internal/pkg/cilium"
 	"github.com/stakater/Reloader/internal/pkg/events"
 	"github.com/stakater/Reloader/internal/pkg/metrics"
 	"github.com/stakater/Reloader/internal/pkg/reload"
@@ -33,7 +34,9 @@ func init() {
 }
 
 // AddOptionalSchemes adds optional workload/resource type schemes if enabled.
-func AddOptionalSchemes(argoRolloutsEnabled, deploymentConfigEnabled, csiEnabled bool) {
+// ciliumNodeConfigAPIVersion is the Cilium API version serving CiliumNodeConfig
+// in the cluster; an empty value disables the integration.
+func AddOptionalSchemes(argoRolloutsEnabled, deploymentConfigEnabled, csiEnabled bool, ciliumNodeConfigAPIVersion string) {
 	if argoRolloutsEnabled {
 		utilruntime.Must(argorolloutsv1alpha1.AddToScheme(runtimeScheme))
 	}
@@ -42,6 +45,9 @@ func AddOptionalSchemes(argoRolloutsEnabled, deploymentConfigEnabled, csiEnabled
 	}
 	if csiEnabled {
 		utilruntime.Must(csiv1.AddToScheme(runtimeScheme))
+	}
+	if ciliumNodeConfigAPIVersion != "" {
+		utilruntime.Must(cilium.AddToSchemeForVersion(runtimeScheme, ciliumNodeConfigAPIVersion))
 	}
 }
 
@@ -232,6 +238,29 @@ func SetupReconcilers(mgr ctrl.Manager, cfg *config.Config, log logr.Logger, col
 			return fmt.Errorf("setting up secretproviderclass reconciler: %w", err)
 		}
 		log.Info("CSI SecretProviderClass reconciler enabled")
+	}
+
+	// Setup CiliumNodeConfig reconciler (Cilium integration)
+	if cfg.CiliumNodeConfigIntegrationEnabled && !cfg.IsResourceIgnored(cilium.CiliumNodeConfigResource) {
+		cncReconciler := NewCiliumNodeConfigReconciler(
+			ResourceReconcilerDeps{
+				Client:         mgr.GetClient(),
+				Log:            log.WithName("ciliumnodeconfig-reconciler"),
+				Config:         cfg,
+				ReloadService:  reloadService,
+				Registry:       registry,
+				Collectors:     collectors,
+				EventRecorder:  eventRecorder,
+				WebhookClient:  webhookClient,
+				Alerter:        alerter,
+				PauseHandler:   pauseHandler,
+				NamespaceCache: nsCache,
+			},
+		)
+		if err := SetupCiliumNodeConfigReconciler(mgr, cncReconciler); err != nil {
+			return fmt.Errorf("setting up ciliumnodeconfig reconciler: %w", err)
+		}
+		log.Info("Cilium CiliumNodeConfig reconciler enabled")
 	}
 
 	// Setup Deployment reconciler for pause handling

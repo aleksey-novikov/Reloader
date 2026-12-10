@@ -94,6 +94,10 @@ func (s *Service) processResource(
 			// Annotation-only matching (parity with master): the workload's
 			// annotations alone decide the reload; no volume-uses scan.
 			usesResource = true
+		case matcher.ResourceTypeCiliumNodeConfig:
+			// CiliumNodeConfig is not a volume/env source; workloads are
+			// matched purely via their annotations.
+			usesResource = true
 		}
 
 		input := matcher.MatchInput{

@@ -11,6 +11,7 @@ import (
 	"k8s.io/utils/ptr"
 	csiv1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
 
+	"github.com/stakater/Reloader/internal/pkg/cilium"
 	"github.com/stakater/Reloader/internal/pkg/testutil"
 	"github.com/stakater/Reloader/internal/pkg/workload"
 	"github.com/stakater/Reloader/pkg/config"
@@ -1397,6 +1398,30 @@ func TestServiceProcessSecretProviderClassAuto(t *testing.T) {
 	decisions := svc.Process(change, workloads)
 	if len(decisions) != 1 || !decisions[0].ShouldReload {
 		t.Fatalf("expected auto SPC reload, got %+v", decisions)
+	}
+}
+
+func TestServiceProcessCiliumNodeConfigAuto(t *testing.T) {
+	cfg := config.NewDefault()
+	svc := NewService(cfg, testr.New(t))
+
+	deploy := testutil.NewDeployment("test-deploy", "default", map[string]string{
+		"ciliumnodeconfig.reloader.stakater.com/auto": "true",
+	})
+	workloads := []workload.Workload{workload.NewDeploymentWorkload(deploy)}
+
+	change := CiliumNodeConfigChange{
+		Name:      "my-cnc",
+		Namespace: "default",
+		Spec: cilium.CiliumNodeConfigSpec{
+			Defaults: map[string]string{"enable-l7-proxy": "true"},
+		},
+		EventType: EventTypeUpdate,
+	}
+
+	decisions := svc.Process(change, workloads)
+	if len(decisions) != 1 || !decisions[0].ShouldReload {
+		t.Fatalf("expected auto CiliumNodeConfig reload, got %+v", decisions)
 	}
 }
 

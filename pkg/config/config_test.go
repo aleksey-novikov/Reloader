@@ -192,6 +192,25 @@ func TestNewDefaultCSIDisabled(t *testing.T) {
 	}
 }
 
+func TestDefaultAnnotationsCiliumNodeConfig(t *testing.T) {
+	a := DefaultAnnotations()
+	if a.CiliumNodeConfigAuto != "ciliumnodeconfig.reloader.stakater.com/auto" {
+		t.Fatalf("CiliumNodeConfigAuto = %q", a.CiliumNodeConfigAuto)
+	}
+	if a.CiliumNodeConfigReload != "ciliumnodeconfig.reloader.stakater.com/reload" {
+		t.Fatalf("CiliumNodeConfigReload = %q", a.CiliumNodeConfigReload)
+	}
+	if a.CiliumNodeConfigExclude != "ciliumnodeconfigs.exclude.reloader.stakater.com/reload" {
+		t.Fatalf("CiliumNodeConfigExclude = %q", a.CiliumNodeConfigExclude)
+	}
+}
+
+func TestNewDefaultCiliumNodeConfigDisabled(t *testing.T) {
+	if NewDefault().CiliumNodeConfigIntegrationEnabled {
+		t.Fatal("CiliumNodeConfigIntegrationEnabled should default to false")
+	}
+}
+
 func TestConfig_IsNamespaceIgnored(t *testing.T) {
 	cfg := NewDefault()
 	cfg.IgnoredNamespaces = []string{"kube-system", "kube-public"}

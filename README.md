@@ -313,6 +313,66 @@ CSI limitations (such as `subPath` mounts) still apply and may require pod resta
 If secrets are synced to Kubernetes Secret objects, standard Reloader behavior applies and CSI support may not be required
 `--resource-label-selector` is not applied to CSI watches: it scopes ConfigMaps/Secrets only, since `SecretProviderClassPodStatus` objects are managed by the CSI driver and cannot carry user labels. CSI reloads continue to work when a label selector is configured
 
+### 9. 🌱 Cilium `CiliumNodeConfig` Support
+
+Reloader supports [Cilium](https://cilium.io) [`CiliumNodeConfig`](https://docs.cilium.io/en/stable/operations/upgrade/#ciliumnodeconfig) resources, the CRD Cilium uses to override agent configuration (`spec.defaults`) for the nodes matched by `spec.nodeSelector`.
+
+A `CiliumNodeConfig` change is applied by the Cilium agent, but workloads that talk to Cilium (CNI plugins, agents-sidecar setups, network debug tools, DaemonSets reading agent config, etc.) often need a rollout of their own to pick the new values up. Reloader watches `CiliumNodeConfig` objects and triggers a rolling update of the annotated workloads when their data changes.
+
+#### How it works
+
+Reloader hashes the meaningful parts of a `CiliumNodeConfig` — every `spec.defaults` key/value pair plus the rendered `spec.nodeSelector` (`matchLabels` and `matchExpressions`) — and compares it with the hash of the previous version. When the hash changes, the workloads annotated for that `CiliumNodeConfig` are reloaded with the configured reload strategy (`env-vars` adds e.g. `STAKATER_<NAME>_CILIUMNODECONFIG`, `annotations` writes `reloader.stakater.com/last-reloaded-from`).
+
+#### Prerequisites
+
+- Cilium must be installed in your cluster (Reloader auto-detects the `cilium.io` CRDs and prefers `cilium.io/v2`, falling back to `cilium.io/v2alpha1`; if no Cilium CRDs are found the integration is disabled with a log line)
+- Enable Cilium integration in Reloader: `--enable-cilium-node-config-integration=true`
+- Reloader's ServiceAccount needs `get`, `list`, `watch` on `cilium.io/ciliumnodeconfigs` (the Helm chart grants this automatically when `enableCiliumNodeConfigIntegration` is set)
+
+#### Annotations for `CiliumNodeConfig`
+
+| Annotation | Description |
+|------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|
+| `reloader.stakater.com/auto: "true"` | Global discovery: reload the workload when any watched resource (ConfigMap, Secret, …) changes. |
+| `ciliumnodeconfig.reloader.stakater.com/auto: "true"` | Cilium discovery: reload the workload when any `CiliumNodeConfig` in its namespace changes. |
+| `ciliumnodeconfig.reloader.stakater.com/reload: "my-ciliumnodeconfig"` | Targeted reload: only reload when the specifically named `CiliumNodeConfig`(s) change. |
+| `ciliumnodeconfigs.exclude.reloader.stakater.com/reload: "noisy-cnc"` | Exclude the named `CiliumNodeConfig`s from triggering reloads of this workload. |
+
+`CiliumNodeConfig` is not mounted into pods, so matching is **annotation-only**: a workload is reloaded only if it carries one of the annotations above.
+
+```yaml
+apiVersion: cilium.io/v2
+kind: CiliumNodeConfig
+metadata:
+  name: reloader-demo
+  namespace: kube-system
+spec:
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/os: linux
+  defaults:
+    enable-l7-proxy: "true"
+    bpf-map-dynamic-size-ratio: "0.0025"
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: my-network-agent
+  namespace: kube-system
+  annotations:
+    ciliumnodeconfig.reloader.stakater.com/reload: "reloader-demo"
+spec:
+  # ...
+```
+
+#### Notes & Limitations
+
+- `CiliumNodeConfig` is a **namespaced** resource: only workloads in the same namespace as the `CiliumNodeConfig` can be matched by it.
+- Reloader reacts to `CiliumNodeConfig` changes, not to Cilium agent restarts. Cilium itself reloads agent config without a pod restart; Reloader only rolls the workloads *you* annotate.
+- `--resource-label-selector` is not applied to `CiliumNodeConfig` watches, since Cilium-managed CRDs typically cannot carry user labels.
+- `--resources-to-ignore=ciliumnodeconfigs` disables the watches even when the integration flag is on.
+- Annotation keys can be overridden with `--ciliumnodeconfig-auto-annotation`, `--ciliumnodeconfig-annotation` and `--ciliumnodeconfig-exclude-annotation`.
+
 ## 🚀 Installation
 
 ### 1. 📦 Helm

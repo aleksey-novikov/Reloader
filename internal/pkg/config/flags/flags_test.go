@@ -31,6 +31,7 @@ func TestBindFlags(t *testing.T) {
 		"is-Argo-Rollouts",
 		"is-openshift",
 		"enable-csi-integration",
+		"enable-cilium-node-config-integration",
 		"reload-on-create",
 		"reload-on-delete",
 		"sync-after-restart",
@@ -63,6 +64,9 @@ func TestBindFlags(t *testing.T) {
 		"secretproviderclass-auto-annotation",
 		"secretproviderclass-annotation",
 		"secretproviderclass-exclude-annotation",
+		"ciliumnodeconfig-auto-annotation",
+		"ciliumnodeconfig-annotation",
+		"ciliumnodeconfig-exclude-annotation",
 		"auto-search-annotation",
 		"search-match-annotation",
 		"ignore-annotation",
@@ -519,6 +523,71 @@ func TestApplyFlagsCSIIntegration(t *testing.T) {
 	}
 	if !cfg.CSIIntegrationEnabled {
 		t.Fatal("expected CSIIntegrationEnabled=true")
+	}
+}
+
+func TestApplyFlagsCiliumNodeConfigIntegration(t *testing.T) {
+	resetViper()
+	cfg := config.NewDefault()
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	BindFlags(fs, cfg)
+	if err := fs.Parse([]string{"--enable-cilium-node-config-integration=true"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyFlags(cfg, logr.Discard()); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.CiliumNodeConfigIntegrationEnabled {
+		t.Fatal("expected CiliumNodeConfigIntegrationEnabled=true")
+	}
+}
+
+func TestApplyFlags_CiliumNodeConfigAnnotations(t *testing.T) {
+	// Defaults are preserved when the flags are not provided.
+	resetViper()
+	cfg := config.NewDefault()
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	BindFlags(fs, cfg)
+	if err := fs.Parse([]string{}); err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if err := ApplyFlags(cfg, logr.Discard()); err != nil {
+		t.Fatalf("ApplyFlags() error = %v", err)
+	}
+	defaults := config.DefaultAnnotations()
+	if cfg.Annotations.CiliumNodeConfigAuto != defaults.CiliumNodeConfigAuto {
+		t.Errorf("CiliumNodeConfigAuto = %q, want default %q", cfg.Annotations.CiliumNodeConfigAuto, defaults.CiliumNodeConfigAuto)
+	}
+	if cfg.Annotations.CiliumNodeConfigReload != defaults.CiliumNodeConfigReload {
+		t.Errorf("CiliumNodeConfigReload = %q, want default %q", cfg.Annotations.CiliumNodeConfigReload, defaults.CiliumNodeConfigReload)
+	}
+	if cfg.Annotations.CiliumNodeConfigExclude != defaults.CiliumNodeConfigExclude {
+		t.Errorf("CiliumNodeConfigExclude = %q, want default %q", cfg.Annotations.CiliumNodeConfigExclude, defaults.CiliumNodeConfigExclude)
+	}
+
+	// Custom values are applied from the flags.
+	resetViper()
+	cfg = config.NewDefault()
+	fs = pflag.NewFlagSet("test", pflag.ContinueOnError)
+	BindFlags(fs, cfg)
+	if err := fs.Parse([]string{
+		"--ciliumnodeconfig-auto-annotation=cnc.example.com/auto",
+		"--ciliumnodeconfig-annotation=cnc.example.com/reload",
+		"--ciliumnodeconfig-exclude-annotation=cnc.example.com/exclude",
+	}); err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if err := ApplyFlags(cfg, logr.Discard()); err != nil {
+		t.Fatalf("ApplyFlags() error = %v", err)
+	}
+	if cfg.Annotations.CiliumNodeConfigAuto != "cnc.example.com/auto" {
+		t.Errorf("CiliumNodeConfigAuto = %q, want %q", cfg.Annotations.CiliumNodeConfigAuto, "cnc.example.com/auto")
+	}
+	if cfg.Annotations.CiliumNodeConfigReload != "cnc.example.com/reload" {
+		t.Errorf("CiliumNodeConfigReload = %q, want %q", cfg.Annotations.CiliumNodeConfigReload, "cnc.example.com/reload")
+	}
+	if cfg.Annotations.CiliumNodeConfigExclude != "cnc.example.com/exclude" {
+		t.Errorf("CiliumNodeConfigExclude = %q, want %q", cfg.Annotations.CiliumNodeConfigExclude, "cnc.example.com/exclude")
 	}
 }
 

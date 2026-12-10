@@ -8,6 +8,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	csiv1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
+
+	"github.com/stakater/Reloader/internal/pkg/cilium"
 )
 
 // NewDeploymentConfig creates a minimal DeploymentConfig for unit testing.
@@ -74,6 +76,7 @@ func NewScheme() *runtime.Scheme {
 	_ = batchv1.AddToScheme(scheme)
 	_ = openshiftv1.AddToScheme(scheme)
 	_ = csiv1.AddToScheme(scheme)
+	_ = cilium.AddToScheme(scheme)
 	return scheme
 }
 

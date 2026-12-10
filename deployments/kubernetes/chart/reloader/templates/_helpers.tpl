@@ -321,6 +321,16 @@ the rule set is defined once. Expects the root context ($) as its argument.
       - get
       - watch
 {{- end}}
+{{- if .Values.reloader.enableCiliumNodeConfigIntegration }}
+  - apiGroups:
+      - "cilium.io"
+    resources:
+      - ciliumnodeconfigs
+    verbs:
+      - list
+      - get
+      - watch
+{{- end}}
   - apiGroups:
       - ""
       - "events.k8s.io"
