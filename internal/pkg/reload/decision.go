@@ -1,6 +1,8 @@
 package reload
 
 import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/stakater/Reloader/internal/pkg/workload"
 )
 
@@ -17,6 +19,9 @@ type ReloadDecision struct {
 	Reason string
 	// Hash is the computed hash of the resource content.
 	Hash string
+	// NodeSelector restricts a pod-restart reload to the nodes a CiliumNodeConfig
+	// applies to. Nil for every other resource type.
+	NodeSelector *metav1.LabelSelector
 	// Suspended is true when the workload matched but is suspended, so it is not reloaded.
 	Suspended bool
 }

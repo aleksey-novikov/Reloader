@@ -23,7 +23,8 @@ import (
 // ResourceReconcilerDeps holds shared dependencies for resource reconcilers.
 type ResourceReconcilerDeps struct {
 	Client client.Client
-	// APIReader is an optional non-cached reader for ResolveChange lookups.
+	// APIReader is an optional non-cached reader for ResolveChange lookups and for
+	// listing pods and nodes when restarting pods.
 	APIReader      client.Reader
 	Log            logr.Logger
 	Config         *config.Config
@@ -195,6 +196,7 @@ func (r *ResourceReconciler[T]) reloadHandler() *ReloadHandler {
 	if r.handler == nil {
 		r.handler = &ReloadHandler{
 			Client:        r.Client,
+			APIReader:     r.APIReader,
 			Lister:        workload.NewLister(r.Client, r.Registry, r.Config),
 			ReloadService: r.ReloadService,
 			WebhookClient: r.WebhookClient,

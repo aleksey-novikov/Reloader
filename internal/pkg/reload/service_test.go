@@ -1425,6 +1425,65 @@ func TestServiceProcessCiliumNodeConfigAuto(t *testing.T) {
 	}
 }
 
+// TestServiceProcessCiliumNodeConfigCarriesNodeSelector verifies the node selector
+// of the CiliumNodeConfig reaches the decisions, so the caller can restrict pod
+// restarts to the nodes the resource applies to.
+func TestServiceProcessCiliumNodeConfigCarriesNodeSelector(t *testing.T) {
+	cfg := config.NewDefault()
+	svc := NewService(cfg, testr.New(t))
+
+	deploy := testutil.NewDeployment("test-deploy", "default", map[string]string{
+		"ciliumnodeconfig.reloader.stakater.com/auto": "true",
+	})
+	workloads := []workload.Workload{workload.NewDeploymentWorkload(deploy)}
+
+	nodeSelector := &metav1.LabelSelector{MatchLabels: map[string]string{"pool": "cilium"}}
+	change := CiliumNodeConfigChange{
+		Name:      "my-cnc",
+		Namespace: "default",
+		Spec: cilium.CiliumNodeConfigSpec{
+			Defaults:     map[string]string{"enable-l7-proxy": "true"},
+			NodeSelector: nodeSelector,
+		},
+		EventType: EventTypeUpdate,
+	}
+
+	decisions := svc.Process(change, workloads)
+	if len(decisions) != 1 || !decisions[0].ShouldReload {
+		t.Fatalf("expected auto CiliumNodeConfig reload, got %+v", decisions)
+	}
+	if decisions[0].NodeSelector != nodeSelector {
+		t.Errorf("expected node selector to reach the decision, got %+v", decisions[0].NodeSelector)
+	}
+}
+
+// TestServiceProcessConfigMapHasNoNodeSelector verifies that resources without a
+// node selector leave the field empty, so their reload path is unaffected.
+func TestServiceProcessConfigMapHasNoNodeSelector(t *testing.T) {
+	cfg := config.NewDefault()
+	svc := NewService(cfg, testr.New(t))
+
+	deploy := testutil.NewDeploymentWithEnvFrom("test-deploy", "default", "test-cm", "")
+	deploy.Annotations = map[string]string{"reloader.stakater.com/auto": "true"}
+	workloads := []workload.Workload{workload.NewDeploymentWorkload(deploy)}
+
+	change := ConfigMapChange{
+		ConfigMap: &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "test-cm", Namespace: "default"},
+			Data:       map[string]string{"key": "value"},
+		},
+		EventType: EventTypeUpdate,
+	}
+
+	decisions := svc.Process(change, workloads)
+	if len(decisions) != 1 || !decisions[0].ShouldReload {
+		t.Fatalf("expected auto ConfigMap reload, got %+v", decisions)
+	}
+	if decisions[0].NodeSelector != nil {
+		t.Errorf("expected no node selector for a ConfigMap, got %+v", decisions[0].NodeSelector)
+	}
+}
+
 func TestService_ProcessCreateEventDisabled(t *testing.T) {
 	cfg := config.NewDefault()
 	cfg.ReloadOnCreate = false

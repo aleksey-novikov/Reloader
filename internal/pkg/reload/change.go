@@ -2,6 +2,7 @@ package reload
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	csiv1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
 
 	"github.com/stakater/Reloader/internal/pkg/cilium"
@@ -29,6 +30,13 @@ type ResourceChange interface {
 	GetAnnotations() map[string]string
 	GetResourceType() matcher.ResourceType
 	ComputeHash(hasher *Hasher) string
+}
+
+// NodeSelectorProvider is implemented by changes that apply to a subset of nodes.
+// Their workloads are reloaded by deleting pods, restricted to the pods scheduled on
+// the nodes the selector matches.
+type NodeSelectorProvider interface {
+	GetNodeSelector() *metav1.LabelSelector
 }
 
 // ConfigMapChange represents a change event for a ConfigMap.
@@ -106,4 +114,10 @@ func (c CiliumNodeConfigChange) GetResourceType() matcher.ResourceType {
 }
 func (c CiliumNodeConfigChange) ComputeHash(h *Hasher) string {
 	return h.HashCiliumNodeConfig(c.Spec)
+}
+
+// GetNodeSelector returns the nodes the CiliumNodeConfig applies to. Workloads are
+// restarted by deleting pods, and only the pods scheduled on these nodes are deleted.
+func (c CiliumNodeConfigChange) GetNodeSelector() *metav1.LabelSelector {
+	return c.Spec.NodeSelector
 }

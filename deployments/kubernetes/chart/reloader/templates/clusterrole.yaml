@@ -132,6 +132,25 @@ rules:
       - list
       - get
       - watch
+  # A CiliumNodeConfig is reloaded by deleting the pods of matched workloads that
+  # run on a node the resource selects, which needs pod delete and node read.
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - list
+      - get
+      - watch
+      - delete
+  - apiGroups:
+      - ""
+    resources:
+      - nodes
+    verbs:
+      - list
+      - get
+      - watch
 {{- end}}
   - apiGroups:
       - ""

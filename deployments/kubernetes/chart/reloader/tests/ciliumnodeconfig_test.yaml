@@ -2,6 +2,7 @@ suite: CiliumNodeConfig integration
 
 templates:
   - clusterrole.yaml
+  - role.yaml
   - deployment.yaml
 
 tests:
@@ -13,6 +14,31 @@ tests:
     asserts:
       - exists:
           path: rules[?(@.apiGroups[0] == "cilium.io")]
+        not: true
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - ""
+            resources:
+              - pods
+            verbs:
+              - list
+              - get
+              - watch
+              - delete
+        not: true
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - ""
+            resources:
+              - nodes
+            verbs:
+              - list
+              - get
+              - watch
         not: true
 
   - it: grants read-only ciliumnodeconfigs access when enabled
@@ -33,6 +59,71 @@ tests:
               - list
               - get
               - watch
+
+  # A CiliumNodeConfig is reloaded by deleting pods, not by editing pod templates.
+  - it: grants pod delete and node read when enabled
+    template: clusterrole.yaml
+    set:
+      reloader:
+        watchGlobally: true
+        enableCiliumNodeConfigIntegration: true
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - ""
+            resources:
+              - pods
+            verbs:
+              - list
+              - get
+              - watch
+              - delete
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - ""
+            resources:
+              - nodes
+            verbs:
+              - list
+              - get
+              - watch
+
+  - it: grants pod delete in namespaced roles when enabled
+    template: role.yaml
+    documentIndex: 0
+    set:
+      reloader:
+        watchGlobally: false
+        enableCiliumNodeConfigIntegration: true
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - ""
+            resources:
+              - pods
+            verbs:
+              - list
+              - get
+              - watch
+              - delete
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - ""
+            resources:
+              - nodes
+            verbs:
+              - list
+              - get
+              - watch
+        not: true
 
   - it: passes the cilium integration flag to the container
     template: deployment.yaml

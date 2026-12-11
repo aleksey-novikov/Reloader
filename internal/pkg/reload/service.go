@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/stakater/Reloader/internal/pkg/workload"
 	"github.com/stakater/Reloader/pkg/config"
@@ -55,12 +56,18 @@ func (s *Service) Process(change ResourceChange, workloads []workload.Workload) 
 		hash = s.hasher.EmptyHash()
 	}
 
+	var nodeSelector *metav1.LabelSelector
+	if provider, ok := change.(NodeSelectorProvider); ok {
+		nodeSelector = provider.GetNodeSelector()
+	}
+
 	return s.processResource(
 		change.GetName(),
 		change.GetNamespace(),
 		change.GetAnnotations(),
 		change.GetResourceType(),
 		hash,
+		nodeSelector,
 		workloads,
 	)
 }
@@ -71,6 +78,7 @@ func (s *Service) processResource(
 	resourceAnnotations map[string]string,
 	resourceType matcher.ResourceType,
 	hash string,
+	nodeSelector *metav1.LabelSelector,
 	workloads []workload.Workload,
 ) []ReloadDecision {
 	var decisions []ReloadDecision
@@ -138,6 +146,7 @@ func (s *Service) processResource(
 				AutoReload:   matchResult.AutoReload,
 				Reason:       reason,
 				Hash:         hash,
+				NodeSelector: nodeSelector,
 				Suspended:    suspended,
 			},
 		)

@@ -317,28 +317,41 @@ If secrets are synced to Kubernetes Secret objects, standard Reloader behavior a
 
 Reloader supports [Cilium](https://cilium.io) [`CiliumNodeConfig`](https://docs.cilium.io/en/stable/operations/upgrade/#ciliumnodeconfig) resources, the CRD Cilium uses to override agent configuration (`spec.defaults`) for the nodes matched by `spec.nodeSelector`.
 
-A `CiliumNodeConfig` change is applied by the Cilium agent, but workloads that talk to Cilium (CNI plugins, agents-sidecar setups, network debug tools, DaemonSets reading agent config, etc.) often need a rollout of their own to pick the new values up. Reloader watches `CiliumNodeConfig` objects and triggers a rolling update of the annotated workloads when their data changes.
+A `CiliumNodeConfig` change is applied by the Cilium agent, but workloads that talk to Cilium (CNI plugins, agents-sidecar setups, network debug tools, DaemonSets reading agent config, etc.) often need a restart of their own to pick the new values up. Reloader watches `CiliumNodeConfig` objects and **deletes the pods** of the annotated workloads that run on a node the resource selects.
 
 #### How it works
 
-Reloader hashes the meaningful parts of a `CiliumNodeConfig` — every `spec.defaults` key/value pair plus the rendered `spec.nodeSelector` (`matchLabels` and `matchExpressions`) — and compares it with the hash of the previous version. When the hash changes, the workloads annotated for that `CiliumNodeConfig` are reloaded with the configured reload strategy (`env-vars` adds e.g. `STAKATER_<NAME>_CILIUMNODECONFIG`, `annotations` writes `reloader.stakater.com/last-reloaded-from`).
+Reloader hashes the meaningful parts of a `CiliumNodeConfig` — every `spec.defaults` key/value pair plus the rendered `spec.nodeSelector` (`matchLabels` and `matchExpressions`) — and compares it with the hash of the previous version. When the hash changes, for every workload annotated for that `CiliumNodeConfig` Reloader:
+
+1. lists the nodes of the cluster and matches them against `spec.nodeSelector` (an absent or empty selector matches every node);
+2. finds the pods the workload owns (directly, or through its ReplicaSets, ReplicationControllers or Jobs) that are scheduled on one of those nodes;
+3. deletes those pods, letting the workload controller recreate them with the new agent configuration in place.
+
+The pod template is **not** touched: `--reload-strategy` is ignored for `CiliumNodeConfig`, no `STAKATER_*` env var is injected and no `reloader.stakater.com/last-reloaded-from` annotation is written, so no rollout is triggered beyond the pods that actually run on a selected node. Pods that are already terminating, and pods that already finished (completed job pods), are left alone.
+
+Because deleting pods is not idempotent the way patching a pod template is, Reloader records the hash of the change on the workload itself, in the `reloader.stakater.com/last-restarted-from` annotation. A replayed event for the same hash does not delete the pods again; a later change to the `CiliumNodeConfig` does.
 
 #### Prerequisites
 
 - Cilium must be installed in your cluster (Reloader auto-detects the `cilium.io` CRDs and prefers `cilium.io/v2`, falling back to `cilium.io/v2alpha1`; if no Cilium CRDs are found the integration is disabled with a log line)
 - Enable Cilium integration in Reloader: `--enable-cilium-node-config-integration=true`
-- Reloader's ServiceAccount needs `get`, `list`, `watch` on `cilium.io/ciliumnodeconfigs` (the Helm chart grants this automatically when `enableCiliumNodeConfigIntegration` is set)
+- Reloader's ServiceAccount needs:
+  - `get`, `list`, `watch` on `cilium.io/ciliumnodeconfigs`
+  - `get`, `list`, `watch`, `delete` on `pods`
+  - `get`, `list`, `watch` on `nodes`, but only when a `CiliumNodeConfig` actually sets `spec.nodeSelector` (nodes are cluster-scoped, so only the ClusterRole can grant it — in `--auto-reload-all=false` namespace-scoped mode Reloader must be able to read node labels cluster-wide)
+
+The Helm chart grants all three automatically when `enableCiliumNodeConfigIntegration` is set.
 
 #### Annotations for `CiliumNodeConfig`
 
 | Annotation | Description |
 |------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|
 | `reloader.stakater.com/auto: "true"` | Global discovery: reload the workload when any watched resource (ConfigMap, Secret, …) changes. |
-| `ciliumnodeconfig.reloader.stakater.com/auto: "true"` | Cilium discovery: reload the workload when any `CiliumNodeConfig` in its namespace changes. |
-| `ciliumnodeconfig.reloader.stakater.com/reload: "my-ciliumnodeconfig"` | Targeted reload: only reload when the specifically named `CiliumNodeConfig`(s) change. |
-| `ciliumnodeconfigs.exclude.reloader.stakater.com/reload: "noisy-cnc"` | Exclude the named `CiliumNodeConfig`s from triggering reloads of this workload. |
+| `ciliumnodeconfig.reloader.stakater.com/auto: "true"` | Cilium discovery: restart the pods of the workload when any `CiliumNodeConfig` in its namespace changes. |
+| `ciliumnodeconfig.reloader.stakater.com/reload: "my-ciliumnodeconfig"` | Targeted restart: only restart the pods when the specifically named `CiliumNodeConfig`(s) change. |
+| `ciliumnodeconfigs.exclude.reloader.stakater.com/reload: "noisy-cnc"` | Exclude the named `CiliumNodeConfig`s from triggering restarts of this workload. |
 
-`CiliumNodeConfig` is not mounted into pods, so matching is **annotation-only**: a workload is reloaded only if it carries one of the annotations above.
+`CiliumNodeConfig` is not mounted into pods, so matching is **annotation-only**: a workload is restarted only if it carries one of the annotations above.
 
 ```yaml
 apiVersion: cilium.io/v2
@@ -368,7 +381,10 @@ spec:
 #### Notes & Limitations
 
 - `CiliumNodeConfig` is a **namespaced** resource: only workloads in the same namespace as the `CiliumNodeConfig` can be matched by it.
-- Reloader reacts to `CiliumNodeConfig` changes, not to Cilium agent restarts. Cilium itself reloads agent config without a pod restart; Reloader only rolls the workloads *you* annotate.
+- Reloader reacts to `CiliumNodeConfig` changes, not to Cilium agent restarts. Cilium itself reloads agent config without a pod restart; Reloader only restarts the pods of the workloads *you* annotate.
+- Only pods already scheduled on a node matched by `spec.nodeSelector` are deleted, so a workload pod that has not been placed yet, or that is placed on a node the `CiliumNodeConfig` does not select, is left alone.
+- Deleting pods is disruptive in the same way a rollout is: use a `PodDisruptionBudget` on the workload if the restart needs to be rate-limited.
+- `--reload-strategy` has no effect on `CiliumNodeConfig`; the pod template is never modified.
 - `--resource-label-selector` is not applied to `CiliumNodeConfig` watches, since Cilium-managed CRDs typically cannot carry user labels.
 - `--resources-to-ignore=ciliumnodeconfigs` disables the watches even when the integration flag is on.
 - Annotation keys can be overridden with `--ciliumnodeconfig-auto-annotation`, `--ciliumnodeconfig-annotation` and `--ciliumnodeconfig-exclude-annotation`.

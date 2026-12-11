@@ -330,6 +330,18 @@ the rule set is defined once. Expects the root context ($) as its argument.
       - list
       - get
       - watch
+  # A CiliumNodeConfig is reloaded by deleting the pods of matched workloads that
+  # run on a node the resource selects. Reading nodes needs a cluster-scoped grant,
+  # which the ClusterRole adds; watch the CiliumNodeConfigs in a namespace with this Role.
+  - apiGroups:
+      - ""
+    resources:
+      - pods
+    verbs:
+      - list
+      - get
+      - watch
+      - delete
 {{- end}}
   - apiGroups:
       - ""

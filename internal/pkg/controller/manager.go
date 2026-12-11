@@ -245,6 +245,7 @@ func SetupReconcilers(mgr ctrl.Manager, cfg *config.Config, log logr.Logger, col
 		cncReconciler := NewCiliumNodeConfigReconciler(
 			ResourceReconcilerDeps{
 				Client:         mgr.GetClient(),
+				APIReader:      mgr.GetAPIReader(),
 				Log:            log.WithName("ciliumnodeconfig-reconciler"),
 				Config:         cfg,
 				ReloadService:  reloadService,

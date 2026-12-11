@@ -22,6 +22,7 @@ import (
 // ReloadHandler handles the common reload workflow.
 type ReloadHandler struct {
 	Client        client.Client
+	APIReader     client.Reader
 	Lister        *workload.Lister
 	ReloadService *reload.Service
 	WebhookClient *webhook.Client
@@ -144,6 +145,13 @@ func (h *ReloadHandler) applyReloads(
 	// Carry this reconcile's logger, and the resource context it already holds, into
 	// the update helpers rather than letting them pick up the manager's own logger.
 	ctx = logf.IntoContext(ctx, log)
+
+	// CiliumNodeConfig scopes its data to a set of nodes, so reloading it means
+	// restarting the pods that run on those nodes instead of editing pod templates.
+	if resourceType == matcher.ResourceTypeCiliumNodeConfig {
+		h.restartPods(ctx, resourceName, resourceNamespace, resourceType, decisions, log)
+		return
+	}
 
 	for _, decision := range decisions {
 		log.Info(
