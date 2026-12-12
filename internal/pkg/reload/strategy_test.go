@@ -2,6 +2,7 @@ package reload
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -421,5 +422,22 @@ func TestEnvVarNameCiliumNodeConfig(t *testing.T) {
 	want := "STAKATER_MY_CNC_CILIUMNODECONFIG"
 	if got != want {
 		t.Fatalf("envVarName = %q, want %q", got, want)
+	}
+}
+
+// TestEnvVarNameUnknownResourceType checks that a source type Reloader has no postfix
+// for still produces a usable variable name. An empty postfix would end the name with an
+// underscore and let two different source types sharing a name collide.
+func TestEnvVarNameUnknownResourceType(t *testing.T) {
+	s := NewEnvVarStrategy()
+
+	known := s.envVarName("my-thing", matcher.ResourceTypeConfigMap)
+	unknown := s.envVarName("my-thing", matcher.ResourceType("thing"))
+
+	if !strings.HasSuffix(unknown, "_THING") {
+		t.Errorf("envVarName = %q, want it to name the resource type", unknown)
+	}
+	if unknown == known {
+		t.Errorf("envVarName of an unknown type = %q, want it to differ from %q", unknown, known)
 	}
 }

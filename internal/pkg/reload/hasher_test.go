@@ -293,8 +293,9 @@ func TestHashCiliumNodeConfig(t *testing.T) {
 		},
 	}
 
-	// Expected = SHA1 hex of the sorted, ';'-joined string.
-	expectedInput := "NodeSelector=matchLabels:k8s:io.cilium.k8s.policy.cluster=default;enable-bgp-control-plane=true;enable-l7-proxy=false"
+	// Expected = SHA1 hex of the selector and the sorted defaults, kept apart so a
+	// defaults key can never be mistaken for the selector.
+	expectedInput := "nodeSelector=matchLabels:k8s:io.cilium.k8s.policy.cluster=default;defaults=enable-bgp-control-plane=true;enable-l7-proxy=false"
 	if got, want := h.HashCiliumNodeConfig(spec), h.computeSHA(expectedInput); got != want {
 		t.Fatalf("HashCiliumNodeConfig = %q, want %q", got, want)
 	}
@@ -341,5 +342,28 @@ func TestHashCiliumNodeConfigChanges(t *testing.T) {
 	}
 	if empty == h.HashCiliumNodeConfig(base) {
 		t.Fatal("an empty node selector must differ from a populated one")
+	}
+}
+
+// TestHashCiliumNodeConfigDefaultsCannotShadowSelector checks that a defaults key
+// cannot impersonate the node selector. Cilium accepts a defaults key of any name,
+// "NodeSelector" included, so hashing the two together would let a defaults entry and
+// a selector cancel each other out and hide a change.
+func TestHashCiliumNodeConfigDefaultsCannotShadowSelector(t *testing.T) {
+	h := NewHasher()
+
+	// The selector of one spec is what the defaults of the other name, and the other
+	// way round. Hashing them as one flat set of entries would make these identical.
+	first := cilium.CiliumNodeConfigSpec{
+		Defaults:     map[string]string{"NodeSelector": "matchLabels:node=b"},
+		NodeSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"node": "a"}},
+	}
+	second := cilium.CiliumNodeConfigSpec{
+		Defaults:     map[string]string{"NodeSelector": "matchLabels:node=a"},
+		NodeSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"node": "b"}},
+	}
+
+	if h.HashCiliumNodeConfig(first) == h.HashCiliumNodeConfig(second) {
+		t.Fatal("a defaults entry must not be able to stand in for the node selector")
 	}
 }

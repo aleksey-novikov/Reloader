@@ -29,3 +29,20 @@ func (r ResourceType) Kind() string {
 		return string(r)
 	}
 }
+
+// Plural returns the plural resource name as it is spelled in --resources-to-ignore
+// and in RBAC rules (e.g. "configmaps", "secretproviderclasses").
+func (r ResourceType) Plural() string {
+	switch r {
+	case ResourceTypeConfigMap:
+		return "configmaps"
+	case ResourceTypeSecret:
+		return "secrets"
+	case ResourceTypeSecretProviderClass:
+		return "secretproviderclasses"
+	case ResourceTypeCiliumNodeConfig:
+		return "ciliumnodeconfigs"
+	default:
+		return string(r) + "s"
+	}
+}

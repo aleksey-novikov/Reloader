@@ -171,3 +171,26 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].args
           content: "my.company.com/ciliumnodeconfig-exclude"
+
+  - it: maps the restart marker annotation to a flag
+    template: deployment.yaml
+    set:
+      reloader:
+        enableCiliumNodeConfigIntegration: true
+        custom_annotations:
+          last_restarted_from: "my.company.com/last-restarted-from"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--last-restarted-from-annotation"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "my.company.com/last-restarted-from"
+
+  - it: does not pass the restart marker flag when unset
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--last-restarted-from-annotation"
+        not: true

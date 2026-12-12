@@ -125,9 +125,10 @@ func (m *Matcher) hasRelevantAnnotations(annotations map[string]string, resource
 		return false
 	}
 
-	explicitAnn := m.getExplicitAnnotation(resourceType)
-	if _, ok := annotations[explicitAnn]; ok {
-		return true
+	if explicitAnn, ok := m.getExplicitAnnotation(resourceType); ok {
+		if _, ok := annotations[explicitAnn]; ok {
+			return true
+		}
 	}
 
 	if _, ok := annotations[m.cfg.Annotations.Search]; ok {
@@ -138,9 +139,10 @@ func (m *Matcher) hasRelevantAnnotations(annotations map[string]string, resource
 		return true
 	}
 
-	typedAutoAnn := m.getTypedAutoAnnotation(resourceType)
-	if _, ok := annotations[typedAutoAnn]; ok {
-		return true
+	if typedAutoAnn, ok := m.getTypedAutoAnnotation(resourceType); ok {
+		if _, ok := annotations[typedAutoAnn]; ok {
+			return true
+		}
 	}
 
 	return false
@@ -151,16 +153,9 @@ func (m *Matcher) isResourceExcluded(resourceName string, resourceType ResourceT
 		return false
 	}
 
-	var excludeAnn string
-	switch resourceType {
-	case ResourceTypeConfigMap:
-		excludeAnn = m.cfg.Annotations.ConfigmapExclude
-	case ResourceTypeSecret:
-		excludeAnn = m.cfg.Annotations.SecretExclude
-	case ResourceTypeSecretProviderClass:
-		excludeAnn = m.cfg.Annotations.SecretProviderClassExclude
-	case ResourceTypeCiliumNodeConfig:
-		excludeAnn = m.cfg.Annotations.CiliumNodeConfigExclude
+	excludeAnn, ok := m.getExcludeAnnotation(resourceType)
+	if !ok {
+		return false
 	}
 
 	excludeList, ok := annotations[excludeAnn]
@@ -188,7 +183,11 @@ func (m *Matcher) matchesExplicitAnnotation(resourceName string, resourceType Re
 		return false, nil
 	}
 
-	explicitAnn := m.getExplicitAnnotation(resourceType)
+	explicitAnn, ok := m.getExplicitAnnotation(resourceType)
+	if !ok {
+		return false, nil
+	}
+
 	annotationValue, ok := annotations[explicitAnn]
 	if !ok || annotationValue == "" {
 		return false, nil
@@ -244,8 +243,9 @@ func (m *Matcher) matchesAutoAnnotation(resourceType ResourceType, annotations m
 		return true
 	}
 
-	typedAutoAnn := m.getTypedAutoAnnotation(resourceType)
-	return annotations[typedAutoAnn] == "true"
+	typedAutoAnn, ok := m.getTypedAutoAnnotation(resourceType)
+
+	return ok && annotations[typedAutoAnn] == "true"
 }
 
 func (m *Matcher) matchesAutoReloadAll(resourceType ResourceType, annotations map[string]string) bool {
@@ -257,8 +257,7 @@ func (m *Matcher) matchesAutoReloadAll(resourceType ResourceType, annotations ma
 		if annotations[m.cfg.Annotations.Auto] == "false" {
 			return false
 		}
-		typedAutoAnn := m.getTypedAutoAnnotation(resourceType)
-		if annotations[typedAutoAnn] == "false" {
+		if typedAutoAnn, ok := m.getTypedAutoAnnotation(resourceType); ok && annotations[typedAutoAnn] == "false" {
 			return false
 		}
 	}
@@ -266,32 +265,55 @@ func (m *Matcher) matchesAutoReloadAll(resourceType ResourceType, annotations ma
 	return true
 }
 
-func (m *Matcher) getExplicitAnnotation(resourceType ResourceType) string {
+// The annotation lookups return ok=false for a resource type Reloader has no
+// annotation for. Returning an empty key instead would make callers look up
+// annotations[""], which a workload could in principle set and which would then match
+// every resource of that type.
+
+// getExplicitAnnotation returns the reload annotation naming the resources of a type.
+func (m *Matcher) getExplicitAnnotation(resourceType ResourceType) (string, bool) {
 	switch resourceType {
 	case ResourceTypeConfigMap:
-		return m.cfg.Annotations.ConfigmapReload
+		return m.cfg.Annotations.ConfigmapReload, true
 	case ResourceTypeSecret:
-		return m.cfg.Annotations.SecretReload
+		return m.cfg.Annotations.SecretReload, true
 	case ResourceTypeSecretProviderClass:
-		return m.cfg.Annotations.SecretProviderClassReload
+		return m.cfg.Annotations.SecretProviderClassReload, true
 	case ResourceTypeCiliumNodeConfig:
-		return m.cfg.Annotations.CiliumNodeConfigReload
+		return m.cfg.Annotations.CiliumNodeConfigReload, true
 	default:
-		return ""
+		return "", false
 	}
 }
 
-func (m *Matcher) getTypedAutoAnnotation(resourceType ResourceType) string {
+// getTypedAutoAnnotation returns the per-type auto annotation of a resource type.
+func (m *Matcher) getTypedAutoAnnotation(resourceType ResourceType) (string, bool) {
 	switch resourceType {
 	case ResourceTypeConfigMap:
-		return m.cfg.Annotations.ConfigmapAuto
+		return m.cfg.Annotations.ConfigmapAuto, true
 	case ResourceTypeSecret:
-		return m.cfg.Annotations.SecretAuto
+		return m.cfg.Annotations.SecretAuto, true
 	case ResourceTypeSecretProviderClass:
-		return m.cfg.Annotations.SecretProviderClassAuto
+		return m.cfg.Annotations.SecretProviderClassAuto, true
 	case ResourceTypeCiliumNodeConfig:
-		return m.cfg.Annotations.CiliumNodeConfigAuto
+		return m.cfg.Annotations.CiliumNodeConfigAuto, true
 	default:
-		return ""
+		return "", false
+	}
+}
+
+// getExcludeAnnotation returns the annotation listing the resources of a type to skip.
+func (m *Matcher) getExcludeAnnotation(resourceType ResourceType) (string, bool) {
+	switch resourceType {
+	case ResourceTypeConfigMap:
+		return m.cfg.Annotations.ConfigmapExclude, true
+	case ResourceTypeSecret:
+		return m.cfg.Annotations.SecretExclude, true
+	case ResourceTypeSecretProviderClass:
+		return m.cfg.Annotations.SecretProviderClassExclude, true
+	case ResourceTypeCiliumNodeConfig:
+		return m.cfg.Annotations.CiliumNodeConfigExclude, true
+	default:
+		return "", false
 	}
 }

@@ -80,6 +80,7 @@ func TestDefaultAnnotations(t *testing.T) {
 		{"PausePeriod", ann.PausePeriod, "deployment.reloader.stakater.com/pause-period"},
 		{"PausedAt", ann.PausedAt, "deployment.reloader.stakater.com/paused-at"},
 		{"LastReloadedFrom", ann.LastReloadedFrom, "reloader.stakater.com/last-reloaded-from"},
+		{"LastRestartedFrom", ann.LastRestartedFrom, "reloader.stakater.com/last-restarted-from"},
 	}
 
 	for _, tt := range tests {

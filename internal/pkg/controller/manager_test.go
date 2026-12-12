@@ -35,7 +35,7 @@ func TestAddOptionalSchemesRegistersCSI(t *testing.T) {
 	runtimeScheme = runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(runtimeScheme))
 
-	AddOptionalSchemes(false, false, true, "")
+	AddOptionalSchemes(OptionalSchemes{CSIIntegrationEnabled: true})
 
 	gvk := schema.GroupVersionKind{
 		Group:   "secrets-store.csi.x-k8s.io",
@@ -51,7 +51,7 @@ func TestAddOptionalSchemesRegistersCiliumNodeConfig(t *testing.T) {
 	runtimeScheme = runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(runtimeScheme))
 
-	AddOptionalSchemes(false, false, false, cilium.APIVersionV2Alpha1)
+	AddOptionalSchemes(OptionalSchemes{CiliumNodeConfigAPIVersion: cilium.APIVersionV2Alpha1})
 
 	gvk := cilium.GroupVersionKind(cilium.APIVersionV2Alpha1)
 	if !runtimeScheme.Recognizes(gvk) {
@@ -69,7 +69,7 @@ func TestAddOptionalSchemesSkipsDisabledTypes(t *testing.T) {
 	runtimeScheme = runtime.NewScheme()
 	utilruntime.Must(clientgoscheme.AddToScheme(runtimeScheme))
 
-	AddOptionalSchemes(false, false, false, "")
+	AddOptionalSchemes(OptionalSchemes{})
 
 	for _, version := range []string{cilium.APIVersionV2, cilium.APIVersionV2Alpha1} {
 		if runtimeScheme.Recognizes(cilium.GroupVersionKind(version)) {

@@ -98,6 +98,19 @@ func (c *Config) Validate() error {
 		)
 	}
 
+	// A non-positive poll interval makes the wait for a restarted pod to become ready
+	// poll as fast as the API server allows, so it is rejected instead of guessed at.
+	if c.PodRestartPollInterval <= 0 {
+		errs = append(
+			errs, ValidationError{
+				Field:   "PodRestartPollInterval",
+				Message: fmt.Sprintf("must be greater than 0, got %q", c.PodRestartPollInterval),
+			},
+		)
+	}
+	// PodRestartTimeout is deliberately not validated: 0 or less is the documented way
+	// to delete every matched pod at once instead of restarting them one by one.
+
 	// Watched namespaces must be valid DNS-1123 labels; an invalid entry would
 	// otherwise fail deep inside the controller-runtime cache with an opaque error.
 	for _, ns := range c.WatchedNamespaces {
@@ -111,7 +124,23 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	// A resource name that no reconciler watches would be dropped without effect, so
+	// reject it the same way unknown workloads are rejected above.
 	c.IgnoredResources = normalizeToLower(c.IgnoredResources)
+	normalizedResources := make([]string, 0, len(c.IgnoredResources))
+	for _, r := range c.IgnoredResources {
+		if !isKnownResource(r) {
+			errs = append(
+				errs, ValidationError{
+					Field:   "IgnoredResources",
+					Message: fmt.Sprintf("unknown resource type %q, expected one of %s", r, strings.Join(KnownResources(), ", ")),
+				},
+			)
+		} else {
+			normalizedResources = append(normalizedResources, r)
+		}
+	}
+	c.IgnoredResources = normalizedResources
 
 	// Normalize ignored workloads to canonical Kind values (e.g., "cronjobs" -> "CronJob")
 	c.IgnoredWorkloads = normalizeToLower(c.IgnoredWorkloads)
@@ -135,6 +164,23 @@ func (c *Config) Validate() error {
 		return errs
 	}
 	return nil
+}
+
+// KnownResources returns the plural resource names Reloader can watch, i.e. the values
+// --resources-to-ignore accepts. The list lives here rather than in pkg/matcher because
+// pkg/matcher depends on pkg/config; TestResourceTypePluralsAreKnown in pkg/matcher keeps
+// the two in sync.
+func KnownResources() []string {
+	return []string{"configmaps", "secrets", "secretproviderclasses", "ciliumnodeconfigs"}
+}
+
+func isKnownResource(name string) bool {
+	for _, known := range KnownResources() {
+		if known == name {
+			return true
+		}
+	}
+	return false
 }
 
 // normalizeToLower converts all strings in the slice to lowercase and removes empty strings.

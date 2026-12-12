@@ -323,11 +323,11 @@ A `CiliumNodeConfig` change is applied by the Cilium agent, but workloads that t
 
 Reloader hashes the meaningful parts of a `CiliumNodeConfig` — every `spec.defaults` key/value pair plus the rendered `spec.nodeSelector` (`matchLabels` and `matchExpressions`) — and compares it with the hash of the previous version. When the hash changes, for every workload annotated for that `CiliumNodeConfig` Reloader:
 
-1. lists the nodes of the cluster and matches them against `spec.nodeSelector` (an absent or empty selector matches every node);
+1. matches the nodes of the cluster against `spec.nodeSelector` (an absent or empty selector matches every node, and then no node is read at all);
 2. finds the pods the workload owns (directly, or through its ReplicaSets, ReplicationControllers or Jobs) that are scheduled on one of those nodes;
 3. deletes those pods one at a time, letting the workload controller recreate them with the new agent configuration in place.
 
-The pods are deleted **one at a time**: after deleting a pod, Reloader waits until the workload has replaced it with a pod that is `Ready` before deleting the next one, so the workload keeps serving traffic while it restarts. `--pod-restart-timeout` (default `300s`) bounds that wait and `--pod-restart-poll-interval` (default `2s`) sets how often readiness is checked. Set `--pod-restart-timeout=0` to delete every matching pod at once. If a replacement never becomes ready, Reloader logs an error, records the `wait_pod_ready` error metric and leaves the remaining pods of that workload alone.
+The pods are deleted **one at a time**: after deleting a pod, Reloader waits until the workload has replaced it with a pod that is `Ready` before deleting the next one, so the workload keeps serving traffic while it restarts. `--pod-restart-timeout` (default `300s`) bounds that wait and `--pod-restart-poll-interval` (default `2s`) sets how often readiness is checked. Set `--pod-restart-timeout=0` to delete every matching pod at once. If a replacement never becomes ready, Reloader logs an error, records the `wait_pod_ready_timeout` error metric and leaves the remaining pods of that workload alone; the restart is reported as incomplete, the change is *not* recorded as done, and Reloader looks at the resource again after `--pod-restart-timeout`.
 
 The pod template is **not** touched: `--reload-strategy` is ignored for `CiliumNodeConfig`, no `STAKATER_*` env var is injected and no `reloader.stakater.com/last-reloaded-from` annotation is written, so no rollout is triggered beyond the pods that actually run on a selected node. Pods that are already terminating, and pods that already finished (completed job pods), are left alone.
 
@@ -340,7 +340,7 @@ Because deleting pods is not idempotent the way patching a pod template is, Relo
 - Reloader's ServiceAccount needs:
   - `get`, `list`, `watch` on `cilium.io/ciliumnodeconfigs`
   - `get`, `list`, `watch`, `delete` on `pods`
-  - `get`, `list`, `watch` on `nodes`, but only when a `CiliumNodeConfig` actually sets `spec.nodeSelector` (nodes are cluster-scoped, so only the ClusterRole can grant it — in `--auto-reload-all=false` namespace-scoped mode Reloader must be able to read node labels cluster-wide)
+  - `get`, `list`, `watch` on `nodes`, but only when a `CiliumNodeConfig` actually sets `spec.nodeSelector` (nodes are cluster-scoped, so only a ClusterRole can grant this. In namespace-scoped mode — `--watch-namespace`, or the Helm chart's `reloader.watchGlobally=false` — Reloader renders no ClusterRole and reports that it cannot read nodes for such a resource; a `CiliumNodeConfig` without `spec.nodeSelector` needs no node access at all)
 
 The Helm chart grants all three automatically when `enableCiliumNodeConfigIntegration` is set.
 
@@ -385,11 +385,12 @@ spec:
 - `CiliumNodeConfig` is a **namespaced** resource: only workloads in the same namespace as the `CiliumNodeConfig` can be matched by it.
 - Reloader reacts to `CiliumNodeConfig` changes, not to Cilium agent restarts. Cilium itself reloads agent config without a pod restart; Reloader only restarts the pods of the workloads *you* annotate.
 - Only pods already scheduled on a node matched by `spec.nodeSelector` are deleted, so a workload pod that has not been placed yet, or that is placed on a node the `CiliumNodeConfig` does not select, is left alone.
+- Deleting a `CiliumNodeConfig` never restarts pods, even with `--reload-on-delete=true`. A delete event carries no `spec`, so Reloader cannot know which nodes the resource used to select, and restarting every annotated pod in the namespace would be much wider than the change you made. Cilium reverts the agent config by itself when the resource is removed; if your workloads must pick the reverted config up, change the `CiliumNodeConfig` first and let Reloader restart them, then delete it.
 - Deleting pods is disruptive in the same way a rollout is: use a `PodDisruptionBudget` on the workload if the restart needs to be rate-limited.
 - `--reload-strategy` has no effect on `CiliumNodeConfig`; the pod template is never modified.
 - `--resource-label-selector` is not applied to `CiliumNodeConfig` watches, since Cilium-managed CRDs typically cannot carry user labels.
 - `--resources-to-ignore=ciliumnodeconfigs` disables the watches even when the integration flag is on.
-- Annotation keys can be overridden with `--ciliumnodeconfig-auto-annotation`, `--ciliumnodeconfig-annotation` and `--ciliumnodeconfig-exclude-annotation`.
+- Annotation keys can be overridden with `--ciliumnodeconfig-auto-annotation`, `--ciliumnodeconfig-annotation` and `--ciliumnodeconfig-exclude-annotation`. The restart marker is written to the key set by `--last-restarted-from-annotation`.
 
 ## 🚀 Installation
 
@@ -482,15 +483,17 @@ Reloader supports multiple strategies for triggering rolling updates when a watc
 
 | Flag | Description |
 |------|-------------|
-| `--resources-to-ignore=configmaps` | Ignore ConfigMaps (only one type can be ignored at a time) |
-| `--resources-to-ignore=secrets` | Ignore Secrets (cannot combine with configMaps) |
+| `--resources-to-ignore=configmaps` | Ignore ConfigMaps |
+| `--resources-to-ignore=secrets` | Ignore Secrets |
+| `--resources-to-ignore=secretproviderclasses` | Ignore `SecretProviderClass`es, even when the CSI integration is enabled |
+| `--resources-to-ignore=ciliumnodeconfigs` | Ignore `CiliumNodeConfig`s, even when the Cilium integration is enabled |
 | `--ignored-workload-types=jobs,cronjobs` | Ignore specific workload types from reload monitoring |
 | `--resource-label-selector=key=value` | Only watch ConfigMaps/Secrets with matching labels |
 
 > **⚠️ Note:**
 >
-> Only **one** resource type can be ignored at a time.
-> Trying to ignore **both `configmaps` and `secrets`** will cause an error in Reloader.
+> Several resource types can be ignored at once, e.g. `--resources-to-ignore=configmaps,secrets`.
+> Names are matched case-insensitively, and a name Reloader cannot watch is rejected at startup.
 > ✅ **Workaround:** Scale the Reloader deployment to `0` replicas if you want to disable it completely.
 
 **💡 Workload Type Examples:**
@@ -528,9 +531,18 @@ These flags allow you to redefine annotation keys used in your workloads or reso
 | `--search-match-annotation` | Overrides `reloader.stakater.com/match` |
 | `--secret-annotation` | Overrides `secret.reloader.stakater.com/reload` |
 | `--configmap-annotation` | Overrides `configmap.reloader.stakater.com/reload` |
+| `--configmap-exclude-annotation` | Overrides `configmaps.exclude.reloader.stakater.com/reload` |
+| `--secret-exclude-annotation` | Overrides `secrets.exclude.reloader.stakater.com/reload` |
+| `--secretproviderclass-auto-annotation` | Overrides `secretproviderclass.reloader.stakater.com/auto` |
+| `--secretproviderclass-annotation` | Overrides `secretproviderclass.reloader.stakater.com/reload` |
+| `--secretproviderclass-exclude-annotation` | Overrides `secretproviderclasses.exclude.reloader.stakater.com/reload` |
+| `--ciliumnodeconfig-auto-annotation` | Overrides `ciliumnodeconfig.reloader.stakater.com/auto` |
+| `--ciliumnodeconfig-annotation` | Overrides `ciliumnodeconfig.reloader.stakater.com/reload` |
+| `--ciliumnodeconfig-exclude-annotation` | Overrides `ciliumnodeconfigs.exclude.reloader.stakater.com/reload` |
 | `--ignore-annotation` | Overrides `reloader.stakater.com/ignore` |
 | `--pause-deployment-annotation` | Overrides `deployment.reloader.stakater.com/pause-period` |
 | `--pause-deployment-time-annotation` | Overrides `deployment.reloader.stakater.com/paused-at` |
+| `--last-restarted-from-annotation` | Overrides `reloader.stakater.com/last-restarted-from` |
 
 ### 5. 🕷️ Debugging
 

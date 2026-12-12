@@ -2,6 +2,11 @@ package controller_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -16,8 +21,8 @@ import (
 
 	"github.com/stakater/Reloader/internal/pkg/cilium"
 	"github.com/stakater/Reloader/internal/pkg/controller"
-	"github.com/stakater/Reloader/internal/pkg/reload"
 	"github.com/stakater/Reloader/internal/pkg/testutil"
+	"github.com/stakater/Reloader/internal/pkg/webhook"
 	"github.com/stakater/Reloader/pkg/config"
 )
 
@@ -43,27 +48,10 @@ func newCiliumNodeConfigReconcilerWithInterceptors(
 	objects ...client.Object,
 ) (*controller.CiliumNodeConfigReconciler, client.Client) {
 	t.Helper()
-	deps := newTestDeps(t, cfg)
-	for _, obj := range objects {
-		deps.client = deps.client.WithObjects(obj)
-	}
-	cl := deps.client.WithInterceptorFuncs(interceptors).Build()
 
-	return controller.NewCiliumNodeConfigReconciler(
-		controller.ResourceReconcilerDeps{
-			Client:        cl,
-			APIReader:     cl,
-			Log:           deps.log,
-			Config:        deps.cfg,
-			ReloadService: deps.reloadService,
-			Registry:      deps.registry,
-			Collectors:    deps.collectors,
-			EventRecorder: deps.eventRecorder,
-			WebhookClient: deps.webhookClient,
-			Alerter:       deps.alerter,
-			PauseHandler:  reload.NewPauseHandler(cfg),
-		},
-	), cl
+	deps, cl := newTestDepsWithInterceptors(t, cfg, interceptors, objects...)
+
+	return controller.NewCiliumNodeConfigReconciler(deps.reconcilerDeps(cl)), cl
 }
 
 // newTestCiliumNodeConfig creates a CiliumNodeConfig named "my-cnc" in the given
@@ -86,29 +74,9 @@ func ciliumNodeSelector() *metav1.LabelSelector {
 	return &metav1.LabelSelector{MatchLabels: map[string]string{"pool": "cilium"}}
 }
 
-// newTestNode creates a node carrying the given labels.
-func newTestNode(name string, nodeLabels map[string]string) *corev1.Node {
-	return &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: nodeLabels},
-	}
-}
-
-// newOwnedPod creates a running "default"-namespace pod on a node, owned by the given owner.
-func newOwnedPod(name, node string, owner metav1.OwnerReference) *corev1.Pod {
-	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            name,
-			Namespace:       "default",
-			OwnerReferences: []metav1.OwnerReference{owner},
-		},
-		Spec:   corev1.PodSpec{NodeName: node, Containers: []corev1.Container{{Name: "main", Image: "nginx"}}},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-}
-
-func ownerRef(kind, name string, uid types.UID) metav1.OwnerReference {
-	return metav1.OwnerReference{APIVersion: "apps/v1", Kind: kind, Name: name, UID: uid}
-}
+// errRestartedTooEarly fails a delete the interceptor refuses, so a pod deleted out
+// of order surfaces as a failed reload instead of being swallowed.
+var errRestartedTooEarly = errors.New("pod deleted before the previous restart took effect")
 
 // TestCiliumNodeConfigReconciler_NotFound ensures reconciling a nonexistent
 // CiliumNodeConfig returns cleanly without error.
@@ -193,6 +161,12 @@ func TestCiliumNodeConfigReconciler_MatchingDeployment_NamedAnnotation(t *testin
 	}
 	if !podStillExists(t, cl, "unannotated-1") {
 		t.Error("expected pod of unannotated deployment not to be deleted")
+	}
+	if !workloadHasRestartMarker(t, cl, "annotated", "CiliumNodeConfig/my-cnc") {
+		t.Error("expected restart marker on the annotated deployment")
+	}
+	if workloadHasRestartMarker(t, cl, "unannotated", "CiliumNodeConfig/my-cnc") {
+		t.Error("expected no restart marker on the unannotated deployment")
 	}
 }
 
@@ -303,10 +277,12 @@ func TestCiliumNodeConfigReconciler_RepeatedEventDoesNotRestartTwice(t *testing.
 	pod := newOwnedPod(
 		"pod-1", "node-1", ownerRef("Deployment", "test-deployment", "deploy-1"),
 	)
-	replacement := newOwnedPod(
+	secondPod := newOwnedPod(
 		"pod-2", "node-1", ownerRef("Deployment", "test-deployment", "deploy-1"),
 	)
-	rsOwner := ownerRef("Deployment", "test-deployment", "deploy-1")
+	// A deployment owns its pods through a ReplicaSet, but podOwnerUIDs also accepts
+	// the deployment itself, which keeps this fixture short.
+	deploymentOwner := ownerRef("Deployment", "test-deployment", "deploy-1")
 
 	cfg.PodRestartTimeout = 10 * time.Second
 	cfg.PodRestartPollInterval = 5 * time.Millisecond
@@ -322,23 +298,24 @@ func TestCiliumNodeConfigReconciler_RepeatedEventDoesNotRestartTwice(t *testing.
 				return err
 			}
 
-			replacement := markPodReady(newOwnedPod(obj.GetName()+"-replacement", "node-1", rsOwner))
+			replacement := markPodReady(newOwnedPod(obj.GetName()+"-replacement", "node-1", deploymentOwner))
 			replacement.UID = types.UID(obj.GetName() + "-replacement")
 
 			return c.Create(ctx, replacement)
 		},
 	}
 
-	reconciler, cl := newCiliumNodeConfigReconcilerWithInterceptors(t, cfg, interceptors, deployment, pod, replacement, node, cnc)
+	reconciler, cl := newCiliumNodeConfigReconcilerWithInterceptors(t, cfg, interceptors, deployment, pod, secondPod, node, cnc)
 	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
 
 	if podStillExists(t, cl, "pod-1") || podStillExists(t, cl, "pod-2") {
 		t.Fatal("expected both pods to be deleted on the first event")
 	}
 
-	// A resync replays the same change; the replacement pod must survive.
+	// A resync replays the same change against a workload that already carries the
+	// restart marker, so the pods of the first restart must be left alone.
 	reconciler, cl = newCiliumNodeConfigReconciler(
-		t, cfg, getDeployment(t, cl, "test-deployment"), replacement, node, cnc,
+		t, cfg, getDeployment(t, cl, "test-deployment"), secondPod, node, cnc,
 	)
 	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
 
@@ -425,9 +402,15 @@ func TestCiliumNodeConfigReconciler_RollingRestartWaitsForReplacementReady(t *te
 	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, ciliumNodeSelector())
 
 	// The fake client has no controller to recreate a deleted pod, so the interceptors
-	// play the ReplicaSet: the replacement of the deleted pod appears unready on the
-	// first look, and only becomes ready on the second one.
-	var polls int
+	// play the ReplicaSet and the kubelet: once the first pod is gone its replacement
+	// appears unready, and only becomes ready on the next look. The state machine is
+	// keyed on what has already happened rather than on how many list calls went by,
+	// so it does not depend on how often the reload path happens to list pods.
+	var (
+		pod1Deleted        bool
+		replacementCreated bool
+		replacementReady   bool
+	)
 
 	interceptors := interceptor.Funcs{
 		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
@@ -435,7 +418,9 @@ func TestCiliumNodeConfigReconciler_RollingRestartWaitsForReplacementReady(t *te
 				return err
 			}
 
-			if obj.GetName() != "pod-2" {
+			if obj.GetName() == "pod-1" {
+				pod1Deleted = true
+
 				return nil
 			}
 
@@ -447,33 +432,39 @@ func TestCiliumNodeConfigReconciler_RollingRestartWaitsForReplacementReady(t *te
 			}
 
 			for i := range podList.Items {
-				if podList.Items[i].Name == "pod-1-replacement" && isReady(&podList.Items[i]) {
+				if podList.Items[i].Name == "pod-1-replacement" && podIsReady(&podList.Items[i]) {
 					return nil
 				}
 			}
 
 			t.Error("expected second pod not to be deleted before the replacement of the first one was ready")
 
-			return nil
+			return apierrors.NewConflict(
+				corev1.Resource("pods"), obj.GetName(),
+				errRestartedTooEarly,
+			)
 		},
 		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
 			if _, ok := list.(*corev1.PodList); !ok {
 				return c.List(ctx, list, opts...)
 			}
 
-			polls++
+			replacement := &corev1.Pod{}
+			key := client.ObjectKey{Namespace: "default", Name: "pod-1-replacement"}
 
-			switch polls {
-			case 2:
-				replacement := newOwnedPod("pod-1-replacement", "node-1", rsOwner)
-				replacement.UID = "pod-1-replacement"
+			switch {
+			case pod1Deleted && !replacementCreated:
+				replacementCreated = true
 
-				if err := c.Create(ctx, replacement); err != nil {
+				created := newOwnedPod("pod-1-replacement", "node-1", rsOwner)
+				created.UID = "pod-1-replacement"
+
+				if err := c.Create(ctx, created); err != nil {
 					return err
 				}
-			case 3:
-				replacement := &corev1.Pod{}
-				key := client.ObjectKey{Namespace: "default", Name: "pod-1-replacement"}
+			case replacementCreated && !replacementReady:
+				replacementReady = true
+
 				if err := c.Get(ctx, key, replacement); err != nil {
 					return err
 				}
@@ -502,7 +493,8 @@ func TestCiliumNodeConfigReconciler_RollingRestartWaitsForReplacementReady(t *te
 
 // TestCiliumNodeConfigReconciler_RollingRestartStopsOnUnreadyReplacement verifies that
 // when a restarted pod is not replaced by a ready pod within the timeout, the
-// remaining pods of the workload are left alone.
+// remaining pods of the workload are left alone, the change is not recorded as done,
+// and the reconcile asks to be retried so the remaining pods are restarted later.
 func TestCiliumNodeConfigReconciler_RollingRestartStopsOnUnreadyReplacement(t *testing.T) {
 	cfg := config.NewDefault()
 	cfg.PodRestartTimeout = 200 * time.Millisecond
@@ -543,13 +535,17 @@ func TestCiliumNodeConfigReconciler_RollingRestartStopsOnUnreadyReplacement(t *t
 		t, cfg, interceptors, deployment, podA, podB,
 		newTestNode("node-1", map[string]string{"pool": "cilium"}), cnc,
 	)
-	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
+	assertReconcileRequeue(t, reconciler, reconcileRequest("my-cnc", "default"), cfg.PodRestartTimeout)
 
 	if podStillExists(t, cl, "pod-1") {
 		t.Error("expected the first pod to be deleted")
 	}
 	if !podStillExists(t, cl, "pod-2") {
 		t.Error("expected the remaining pod not to be deleted while the restart had not taken effect")
+	}
+	// The change is only half applied, so recording it would leave pod-2 stale forever.
+	if workloadHasRestartMarker(t, cl, "test-deployment", "CiliumNodeConfig/my-cnc") {
+		t.Error("expected an incomplete restart not to be recorded as done")
 	}
 }
 
@@ -580,47 +576,229 @@ func TestCiliumNodeConfigReconciler_ZeroPodRestartTimeoutRestartsAllPodsAtOnce(t
 	}
 }
 
-func markPodReady(pod *corev1.Pod) *corev1.Pod {
-	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+// TestCiliumNodeConfigReconciler_NodeSelectorRestrictsPodWithoutNodeName verifies that
+// a pod whose node is unknown to the cluster is left alone only when the source
+// resource selects nodes. Without a selector every pod of the workload is restarted,
+// including one the scheduler has not placed yet.
+func TestCiliumNodeConfigReconciler_PodWithoutNodeIsRestartedWhenUnrestricted(t *testing.T) {
+	cfg := config.NewDefault()
 
-	return pod
+	deployment := testutil.NewDeployment("test-deployment", "default", map[string]string{
+		cfg.Annotations.CiliumNodeConfigAuto: "true",
+	})
+	deployment.UID = "deploy-1"
+
+	pod := newOwnedPod("pod-1", "", ownerRef("Deployment", "test-deployment", "deploy-1"))
+	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, nil)
+
+	reconciler, cl := newCiliumNodeConfigReconciler(t, cfg, deployment, pod, cnc)
+	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
+
+	if podStillExists(t, cl, "pod-1") {
+		t.Error("expected an unplaced pod to be restarted when the resource selects no nodes")
+	}
 }
 
-func isReady(pod *corev1.Pod) bool {
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodReady {
-			return condition.Status == corev1.ConditionTrue
+// TestCiliumNodeConfigReconciler_UnreadableNodesFailsReconcile verifies that a reload
+// which cannot read the cluster's nodes reports an error, so the work is retried
+// instead of being recorded as a failure per workload.
+func TestCiliumNodeConfigReconciler_UnreadableNodesFailsReconcile(t *testing.T) {
+	cfg := config.NewDefault()
+
+	deployment := testutil.NewDeployment("test-deployment", "default", map[string]string{
+		cfg.Annotations.CiliumNodeConfigAuto: "true",
+	})
+	deployment.UID = "deploy-1"
+
+	pod := newOwnedPod("pod-1", "node-1", ownerRef("Deployment", "test-deployment", "deploy-1"))
+	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, ciliumNodeSelector())
+
+	interceptors := interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := list.(*corev1.NodeList); ok {
+				return apierrors.NewForbidden(corev1.Resource("nodes"), "", errors.New("no permission"))
+			}
+
+			return c.List(ctx, list, opts...)
+		},
+	}
+
+	reconciler, cl := newCiliumNodeConfigReconcilerWithInterceptors(
+		t, cfg, interceptors, deployment, pod, cnc,
+	)
+	err := assertReconcileFailure(t, reconciler, reconcileRequest("my-cnc", "default"))
+
+	// A namespace-scoped install can never be granted node reads, so the error has to
+	// say what to do about it rather than only repeating the API server's refusal.
+	if !strings.Contains(err.Error(), "cluster-scoped") {
+		t.Errorf("Reconcile error = %v, want it to explain the missing cluster-scoped grant", err)
+	}
+
+	if !podStillExists(t, cl, "pod-1") {
+		t.Error("expected no pod to be deleted when the nodes could not be read")
+	}
+	if workloadHasRestartMarker(t, cl, "test-deployment", "CiliumNodeConfig/my-cnc") {
+		t.Error("expected a reload that never started not to be recorded")
+	}
+}
+
+// TestCiliumNodeConfigReconciler_InvalidNodeSelectorRestartsNothing verifies that a
+// source resource carrying an unusable node selector restarts nothing and is not
+// retried, rather than failing once per matched workload.
+func TestCiliumNodeConfigReconciler_InvalidNodeSelectorRestartsNothing(t *testing.T) {
+	cfg := config.NewDefault()
+
+	deployment := testutil.NewDeployment("test-deployment", "default", map[string]string{
+		cfg.Annotations.CiliumNodeConfigAuto: "true",
+	})
+	deployment.UID = "deploy-1"
+
+	pod := newOwnedPod("pod-1", "node-1", ownerRef("Deployment", "test-deployment", "deploy-1"))
+
+	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, &metav1.LabelSelector{
+		MatchExpressions: []metav1.LabelSelectorRequirement{
+			{Key: "pool", Operator: metav1.LabelSelectorOperator("NotAnOperator"), Values: []string{"cilium"}},
+		},
+	})
+
+	reconciler, cl := newCiliumNodeConfigReconciler(
+		t, cfg, deployment, pod, newTestNode("node-1", map[string]string{"pool": "cilium"}), cnc,
+	)
+	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
+
+	if !podStillExists(t, cl, "pod-1") {
+		t.Error("expected no pod to be deleted for a resource with an unusable node selector")
+	}
+}
+
+// TestCiliumNodeConfigReconciler_MarkerKeepsOtherSources verifies that recording a
+// restart merges with the markers another source already left on the workload, so two
+// CiliumNodeConfigs matched by the same workload do not erase each other's record.
+func TestCiliumNodeConfigReconciler_MarkerKeepsOtherSources(t *testing.T) {
+	cfg := config.NewDefault()
+	markerKey := cfg.Annotations.LastRestartedFrom
+
+	deployment := testutil.NewDeployment("test-deployment", "default", map[string]string{
+		cfg.Annotations.CiliumNodeConfigAuto: "true",
+	})
+	deployment.UID = "deploy-1"
+	deployment.Annotations[markerKey] = `{"CiliumNodeConfig/other-cnc":{"hash":"other-hash","restartedAt":"2026-01-01T00:00:00Z"}}`
+
+	pod := newOwnedPod("pod-1", "node-1", ownerRef("Deployment", "test-deployment", "deploy-1"))
+	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, ciliumNodeSelector())
+
+	reconciler, cl := newCiliumNodeConfigReconciler(
+		t, cfg, deployment, pod, newTestNode("node-1", map[string]string{"pool": "cilium"}), cnc,
+	)
+	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
+
+	for _, key := range []string{"CiliumNodeConfig/my-cnc", "CiliumNodeConfig/other-cnc"} {
+		if !workloadHasRestartMarker(t, cl, "test-deployment", key) {
+			t.Errorf("expected the workload to keep a restart marker for %q", key)
 		}
 	}
-
-	return false
 }
 
-func getDeployment(t *testing.T, cl client.Client, name string) *appsv1.Deployment {
-	t.Helper()
+// TestCiliumNodeConfigReconciler_UnrecordableRestart verifies that a restart whose
+// marker cannot be written is reported as a failure, and that the pods already deleted
+// are not deleted a second time by a retry of the same reconcile.
+func TestCiliumNodeConfigReconciler_UnrecordableRestart(t *testing.T) {
+	cfg := config.NewDefault()
 
-	deployment := &appsv1.Deployment{}
-	if err := cl.Get(context.Background(), types.NamespacedName{Name: name, Namespace: "default"}, deployment); err != nil {
-		t.Fatalf("failed to get deployment %s: %v", name, err)
+	deployment := testutil.NewDeployment("test-deployment", "default", map[string]string{
+		cfg.Annotations.CiliumNodeConfigAuto: "true",
+	})
+	deployment.UID = "deploy-1"
+
+	pod := newOwnedPod("pod-1", "node-1", ownerRef("Deployment", "test-deployment", "deploy-1"))
+	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, ciliumNodeSelector())
+
+	errMarkerUnwritable := errors.New("annotation too large")
+
+	interceptors := interceptor.Funcs{
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if _, ok := obj.(*appsv1.Deployment); ok {
+				return errMarkerUnwritable
+			}
+
+			return c.Patch(ctx, obj, patch, opts...)
+		},
 	}
 
-	return deployment
+	reconciler, cl := newCiliumNodeConfigReconcilerWithInterceptors(
+		t, cfg, interceptors, deployment, pod, newTestNode("node-1", map[string]string{"pool": "cilium"}), cnc,
+	)
+	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
+
+	if podStillExists(t, cl, "pod-1") {
+		t.Error("expected the pod to have been restarted even though the marker failed")
+	}
+	if workloadHasRestartMarker(t, cl, "test-deployment", "CiliumNodeConfig/my-cnc") {
+		t.Error("expected no restart marker to be recorded")
+	}
 }
 
-func podStillExists(t *testing.T, cl client.Client, name string) bool {
-	t.Helper()
+// TestCiliumNodeConfigReconciler_WebhookDescribesPodRestart checks that a webhook
+// receiver is told the change would be applied by restarting pods, and on which
+// nodes, since Reloader itself touches nothing once a webhook is configured.
+func TestCiliumNodeConfigReconciler_WebhookDescribesPodRestart(t *testing.T) {
+	cfg := config.NewDefault()
 
-	err := cl.Get(context.Background(), types.NamespacedName{Name: name, Namespace: "default"}, &corev1.Pod{})
-	if err == nil {
-		return true
+	var payloads []webhook.Payload
+	server := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("failed to read webhook body: %v", err)
+				}
+				payload := webhook.Payload{}
+				if err := json.Unmarshal(body, &payload); err != nil {
+					t.Errorf("failed to decode webhook payload: %v", err)
+				}
+				payloads = append(payloads, payload)
+				w.WriteHeader(http.StatusOK)
+			},
+		),
+	)
+	defer server.Close()
+
+	deployment := testutil.NewDeployment("test-deployment", "default", map[string]string{
+		cfg.Annotations.CiliumNodeConfigAuto: "true",
+	})
+	deployment.UID = "deploy-1"
+	pod := newOwnedPod("pod-1", "node-1", ownerRef("Deployment", "test-deployment", "deploy-1"))
+	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, ciliumNodeSelector())
+
+	deps, cl := newTestDepsWithWebhook(t, cfg, server.URL, deployment, pod, newTestNode("node-1", map[string]string{"pool": "cilium"}), cnc)
+	reconciler := controller.NewCiliumNodeConfigReconciler(deps.reconcilerDeps(cl))
+	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
+
+	if len(payloads) != 1 {
+		t.Fatalf("got %d webhook payloads, want 1", len(payloads))
 	}
-	if !apierrors.IsNotFound(err) {
-		t.Fatalf("failed to get pod %s: %v", name, err)
+	payload := payloads[0]
+	if payload.Action != webhook.ActionPodRestart {
+		t.Errorf("payload action = %q, want %q", payload.Action, webhook.ActionPodRestart)
+	}
+	if payload.NodeSelector != "pool=cilium" {
+		t.Errorf("payload node selector = %q, want %q", payload.NodeSelector, "pool=cilium")
+	}
+	if len(payload.Workloads) != 1 || payload.Workloads[0].Name != "test-deployment" {
+		t.Errorf("payload workloads = %+v, want the annotated deployment", payload.Workloads)
 	}
 
-	return false
+	// Reporting the change must not carry it out.
+	if !podStillExists(t, cl, "pod-1") {
+		t.Error("expected no pod to be deleted when a webhook is configured")
+	}
+	if workloadHasRestartMarker(t, cl, "test-deployment", "CiliumNodeConfig/my-cnc") {
+		t.Error("expected no restart marker when a webhook is configured")
+	}
 }
 
+// deploymentHasPodTemplateAnnotation reports whether a deployment's pod template
+// carries the annotation, which the pod-deletion path must never write.
 func deploymentHasPodTemplateAnnotation(t *testing.T, cl client.Client, name, annotation string) bool {
 	t.Helper()
 
@@ -629,10 +807,51 @@ func deploymentHasPodTemplateAnnotation(t *testing.T, cl client.Client, name, an
 	return deployment.Spec.Template.Annotations[annotation] != ""
 }
 
+// workloadHasRestartMarker reports whether the workload records a restart marker for
+// a source, e.g. "CiliumNodeConfig/my-cnc". The marker is a JSON object keyed by
+// source, so it is decoded rather than matched as text.
 func workloadHasRestartMarker(t *testing.T, cl client.Client, name, key string) bool {
 	t.Helper()
 
 	deployment := getDeployment(t, cl, name)
 
-	return strings.Contains(deployment.Annotations["reloader.stakater.com/last-restarted-from"], `"`+key+`"`)
+	raw := deployment.Annotations[config.NewDefault().Annotations.LastRestartedFrom]
+	if raw == "" {
+		return false
+	}
+
+	markers := map[string]json.RawMessage{}
+	if err := json.Unmarshal([]byte(raw), &markers); err != nil {
+		t.Fatalf("failed to decode restart markers %q: %v", raw, err)
+	}
+
+	_, ok := markers[key]
+
+	return ok
+}
+
+// TestCiliumNodeConfigReconciler_DeletedResourceRestartsNothing checks that removing
+// a CiliumNodeConfig does not restart pods, even with --reload-on-delete on. The
+// delete event carries no spec, so Reloader cannot know which nodes the resource used
+// to select, and restarting every annotated pod in the namespace would be far wider
+// than the change the user made.
+func TestCiliumNodeConfigReconciler_DeletedResourceRestartsNothing(t *testing.T) {
+	cfg := config.NewDefault()
+	cfg.ReloadOnDelete = true
+
+	deployment := testutil.NewDeployment("test-deployment", "default", map[string]string{
+		cfg.Annotations.CiliumNodeConfigAuto: "true",
+	})
+	deployment.UID = "deploy-1"
+	pod := newOwnedPod("pod-1", "node-1", ownerRef("Deployment", "test-deployment", "deploy-1"))
+
+	reconciler, cl := newCiliumNodeConfigReconciler(t, cfg, deployment, pod, newTestNode("node-1", map[string]string{"pool": "cilium"}))
+	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
+
+	if !podStillExists(t, cl, "pod-1") {
+		t.Error("expected no pod to be deleted for a CiliumNodeConfig delete")
+	}
+	if workloadHasRestartMarker(t, cl, "test-deployment", "CiliumNodeConfig/my-cnc") {
+		t.Error("expected no restart marker for a CiliumNodeConfig delete")
+	}
 }

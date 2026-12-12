@@ -98,13 +98,10 @@ func (s *Service) processResource(
 			usesResource = wl.UsesConfigMap(resourceName)
 		case matcher.ResourceTypeSecret:
 			usesResource = wl.UsesSecret(resourceName)
-		case matcher.ResourceTypeSecretProviderClass:
-			// Annotation-only matching (parity with master): the workload's
-			// annotations alone decide the reload; no volume-uses scan.
-			usesResource = true
-		case matcher.ResourceTypeCiliumNodeConfig:
-			// CiliumNodeConfig is not a volume/env source; workloads are
-			// matched purely via their annotations.
+		case matcher.ResourceTypeSecretProviderClass, matcher.ResourceTypeCiliumNodeConfig:
+			// Both are matched by annotation only: neither is a volume or env source a
+			// workload can be scanned for, so every workload reaching here is a
+			// candidate and the annotations alone decide the reload.
 			usesResource = true
 		}
 

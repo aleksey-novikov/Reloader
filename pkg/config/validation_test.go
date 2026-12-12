@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestConfig_Validate_ReloadStrategy(t *testing.T) {
@@ -139,15 +140,56 @@ func TestConfig_Validate_LogFormat(t *testing.T) {
 	}
 }
 
+func TestConfig_Validate_PodRestartIntervals(t *testing.T) {
+	tests := []struct {
+		name         string
+		timeout      time.Duration
+		pollInterval time.Duration
+		wantErr      bool
+		errContains  string
+		wantTimeout  time.Duration
+		wantInterval time.Duration
+	}{
+		{"defaults are valid", 300 * time.Second, 2 * time.Second, false, "", 300 * time.Second, 2 * time.Second},
+		{"zero timeout restarts all pods at once", 0, 2 * time.Second, false, "", 0, 2 * time.Second},
+		{"negative timeout restarts all pods at once", -time.Second, 2 * time.Second, false, "", -time.Second, 2 * time.Second},
+		{"zero poll interval is rejected", 300 * time.Second, 0, true, "PodRestartPollInterval", 300 * time.Second, 0},
+		{"negative poll interval is rejected", 300 * time.Second, -time.Second, true, "PodRestartPollInterval", 300 * time.Second, -time.Second},
+	}
+
+	for _, tt := range tests {
+		t.Run(
+			tt.name, func(t *testing.T) {
+				cfg := NewDefault()
+				cfg.PodRestartTimeout = tt.timeout
+				cfg.PodRestartPollInterval = tt.pollInterval
+				err := cfg.Validate()
+				if (err != nil) != tt.wantErr {
+					t.Fatalf("Validate() error = %v, wantErr %v", err, tt.wantErr)
+				}
+				if err != nil && !strings.Contains(err.Error(), tt.errContains) {
+					t.Errorf("Validate() error = %v, want it to mention %q", err, tt.errContains)
+				}
+				if cfg.PodRestartTimeout != tt.wantTimeout {
+					t.Errorf("PodRestartTimeout = %v, want %v", cfg.PodRestartTimeout, tt.wantTimeout)
+				}
+				if cfg.PodRestartPollInterval != tt.wantInterval {
+					t.Errorf("PodRestartPollInterval = %v, want %v", cfg.PodRestartPollInterval, tt.wantInterval)
+				}
+			},
+		)
+	}
+}
+
 func TestConfig_Validate_NormalizesIgnoredResources(t *testing.T) {
 	cfg := NewDefault()
-	cfg.IgnoredResources = []string{"ConfigMaps", "SECRETS", "  spaces  "}
+	cfg.IgnoredResources = []string{"ConfigMaps", "SECRETS", "  CiliumNodeConfigs  "}
 
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
 
-	expected := []string{"configmaps", "secrets", "spaces"}
+	expected := []string{"configmaps", "secrets", "ciliumnodeconfigs"}
 	if len(cfg.IgnoredResources) != len(expected) {
 		t.Fatalf("IgnoredResources length = %d, want %d", len(cfg.IgnoredResources), len(expected))
 	}
@@ -156,6 +198,33 @@ func TestConfig_Validate_NormalizesIgnoredResources(t *testing.T) {
 		if got != expected[i] {
 			t.Errorf("IgnoredResources[%d] = %q, want %q", i, got, expected[i])
 		}
+	}
+}
+
+// A name that no reconciler watches has no effect, so it is reported instead of dropped.
+func TestConfig_Validate_RejectsUnknownIgnoredResource(t *testing.T) {
+	cfg := NewDefault()
+	cfg.IgnoredResources = []string{"spaces"}
+
+	err := cfg.Validate()
+	if err == nil {
+		t.Fatal("Validate() error = nil, want the unknown resource name to be rejected")
+	}
+	var errs ValidationErrors
+	if !errors.As(err, &errs) {
+		t.Fatalf("Validate() error = %T, want ValidationErrors", err)
+	}
+	if len(errs) != 1 {
+		t.Fatalf("Validate() errors = %v, want exactly one", errs)
+	}
+	if errs[0].Field != "IgnoredResources" {
+		t.Errorf("error field = %q, want %q", errs[0].Field, "IgnoredResources")
+	}
+	if !strings.Contains(errs[0].Message, `"spaces"`) {
+		t.Errorf("error message = %q, want it to name the rejected value", errs[0].Message)
+	}
+	if len(cfg.IgnoredResources) != 0 {
+		t.Errorf("IgnoredResources = %v, want the rejected entry to be dropped", cfg.IgnoredResources)
 	}
 }
 

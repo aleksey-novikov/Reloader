@@ -127,7 +127,7 @@ func BindFlags(fs *pflag.FlagSet, cfg *config.Config) {
 	// Filtering - resources
 	fs.String(
 		"resources-to-ignore", "",
-		"Comma-separated list of resources to ignore (valid options: 'configMaps' or 'secrets')",
+		"Comma-separated list of resources to ignore (valid options: 'configmaps', 'secrets', 'secretproviderclasses' or 'ciliumnodeconfigs')",
 	)
 	fs.String(
 		"ignored-workload-types", "",
@@ -252,6 +252,10 @@ func BindFlags(fs *pflag.FlagSet, cfg *config.Config) {
 	fs.String(
 		"pause-deployment-time-annotation", cfg.Annotations.PausedAt,
 		"Annotation to indicate when a deployment was paused by Reloader",
+	)
+	fs.String(
+		"last-restarted-from-annotation", cfg.Annotations.LastRestartedFrom,
+		"Annotation recording, on a workload, the resources its pods were last restarted for (pod-deletion reloads)",
 	)
 
 	// Watched namespaces (scoped mode). Empty means watch all namespaces;
@@ -379,6 +383,7 @@ func ApplyFlags(cfg *config.Config, log logr.Logger) error {
 	cfg.Annotations.Ignore = v.GetString("ignore-annotation")
 	cfg.Annotations.PausePeriod = v.GetString("pause-deployment-annotation")
 	cfg.Annotations.PausedAt = v.GetString("pause-deployment-time-annotation")
+	cfg.Annotations.LastRestartedFrom = v.GetString("last-restarted-from-annotation")
 
 	// Alerting
 	cfg.Alerting.Enabled = v.GetBool("alert-on-reload")

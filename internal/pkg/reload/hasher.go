@@ -87,16 +87,20 @@ func (h *Hasher) HashSecretProviderClass(status csiv1.SecretProviderClassPodStat
 	return h.computeSHA(strings.Join(values, ";"))
 }
 
-// HashCiliumNodeConfig computes a SHA1 hash of a CiliumNodeConfig spec covering
-// the node selector and the sorted defaults map.
+// HashCiliumNodeConfig computes a SHA1 hash of a CiliumNodeConfig spec covering the
+// node selector and the sorted defaults map.
 func (h *Hasher) HashCiliumNodeConfig(spec cilium.CiliumNodeConfigSpec) string {
-	values := make([]string, 0, len(spec.Defaults)+1)
-	values = append(values, "NodeSelector="+hashNodeSelector(spec.NodeSelector))
+	defaults := make([]string, 0, len(spec.Defaults))
 	for k, v := range spec.Defaults {
-		values = append(values, k+"="+v)
+		defaults = append(defaults, k+"="+v)
 	}
-	sort.Strings(values)
-	return h.computeSHA(strings.Join(values, ";"))
+	sort.Strings(defaults)
+
+	// The selector is hashed apart from the defaults instead of being sorted in with
+	// them. Cilium allows a defaults key of any name, including "NodeSelector", and two
+	// entries joined the same way would then be indistinguishable - a change to the
+	// selector could be hidden by a defaults entry, or the other way round.
+	return h.computeSHA("nodeSelector=" + hashNodeSelector(spec.NodeSelector) + ";defaults=" + strings.Join(defaults, ";"))
 }
 
 // hashNodeSelector renders a label selector deterministically, so that changing

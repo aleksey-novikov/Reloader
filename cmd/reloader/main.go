@@ -137,28 +137,27 @@ func run(cmd *cobra.Command, args []string) error {
 
 	// Cilium: same gating as CSI - the flag alone is not enough. If the flag is
 	// set but the Cilium CRDs are missing, log and disable so the watch is not
-	// added (controller-runtime would crash on an absent CRD).
+	// added (controller-runtime would crash on an absent CRD). An undetected
+	// version is an empty one, which is also what keeps the scheme from
+	// registering CiliumNodeConfig.
 	var ciliumAPIVersion string
 	if cfg.CiliumNodeConfigIntegrationEnabled {
-		if discoveryClient == nil {
+		if discoveryClient != nil {
+			ciliumAPIVersion, _ = cilium.DetectAPIVersion(discoveryClient, log)
+		}
+		if ciliumAPIVersion == "" {
 			log.Info("Disabling CiliumNodeConfig integration: Cilium CRDs not detected")
 			cfg.CiliumNodeConfigIntegrationEnabled = false
-		} else {
-			version, ok := cilium.DetectAPIVersion(discoveryClient, log)
-			if !ok {
-				log.Info("Disabling CiliumNodeConfig integration: Cilium CRDs not detected")
-				cfg.CiliumNodeConfigIntegrationEnabled = false
-			} else {
-				ciliumAPIVersion = version
-			}
 		}
 	}
 
 	controller.AddOptionalSchemes(
-		cfg.ArgoRolloutsEnabled,
-		cfg.DeploymentConfigEnabled,
-		cfg.CSIIntegrationEnabled,
-		ciliumAPIVersion,
+		controller.OptionalSchemes{
+			ArgoRolloutsEnabled:        cfg.ArgoRolloutsEnabled,
+			DeploymentConfigEnabled:    cfg.DeploymentConfigEnabled,
+			CSIIntegrationEnabled:      cfg.CSIIntegrationEnabled,
+			CiliumNodeConfigAPIVersion: ciliumAPIVersion,
+		},
 	)
 
 	mgr, err := controller.NewManager(

@@ -207,6 +207,8 @@ func (r *ResourceReconciler[T]) reloadHandler() *ReloadHandler {
 
 			PodRestartTimeout:      r.Config.PodRestartTimeout,
 			PodRestartPollInterval: r.Config.PodRestartPollInterval,
+
+			LastRestartedFromAnnotation: r.Config.Annotations.LastRestartedFrom,
 		}
 	}
 	return r.handler

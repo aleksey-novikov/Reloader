@@ -15,6 +15,19 @@ import (
 	httputil "github.com/stakater/Reloader/internal/pkg/http"
 )
 
+// Action values describe what Reloader would have done for the change it is
+// reporting. A webhook receiver cannot otherwise tell a change that triggers a
+// rollout from one that is applied by deleting pods.
+const (
+	// ActionRollout means the pod template of the workload would be changed, letting
+	// the workload controller roll the pods out.
+	ActionRollout = "rollout"
+
+	// ActionPodRestart means the pods running on the nodes the resource selects would
+	// be deleted, one at a time, without touching the pod template.
+	ActionPodRestart = "pod-restart"
+)
+
 // Payload represents the data sent to the webhook endpoint.
 type Payload struct {
 	Kind         string    `json:"kind"`
@@ -23,6 +36,15 @@ type Payload struct {
 	ResourceType string    `json:"resourceType"`
 	Hash         string    `json:"hash"`
 	Timestamp    time.Time `json:"timestamp"`
+
+	// Action is the reload mechanism the change would have used, one of ActionRollout
+	// or ActionPodRestart.
+	Action string `json:"action"`
+
+	// NodeSelector restricts ActionPodRestart to the nodes a resource such as a
+	// CiliumNodeConfig selects, rendered the way kubectl prints a label selector. It
+	// is empty when every node matches, and for ActionRollout.
+	NodeSelector string `json:"nodeSelector,omitempty"`
 
 	// Workloads contains the list of workloads that would be reloaded.
 	Workloads []WorkloadInfo `json:"workloads"`

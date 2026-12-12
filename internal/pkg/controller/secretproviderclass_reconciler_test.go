@@ -30,6 +30,7 @@ func newSecretProviderClassReconcilerWithClient(t *testing.T, cfg *config.Config
 	reconciler := controller.NewSecretProviderClassReconciler(
 		controller.ResourceReconcilerDeps{
 			Client:         cl,
+			APIReader:      cl, // APIReader = same fake client in tests
 			Log:            deps.log,
 			Config:         deps.cfg,
 			ReloadService:  deps.reloadService,
@@ -41,7 +42,6 @@ func newSecretProviderClassReconcilerWithClient(t *testing.T, cfg *config.Config
 			PauseHandler:   reload.NewPauseHandler(cfg),
 			NamespaceCache: nil,
 		},
-		cl, // APIReader = same fake client in tests
 	)
 	return reconciler, cl
 }

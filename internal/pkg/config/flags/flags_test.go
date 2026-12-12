@@ -75,6 +75,7 @@ func TestBindFlags(t *testing.T) {
 		"ignore-annotation",
 		"pause-deployment-annotation",
 		"pause-deployment-time-annotation",
+		"last-restarted-from-annotation",
 		"namespaces",
 		"alert-on-reload",
 		"alert-webhook-url",

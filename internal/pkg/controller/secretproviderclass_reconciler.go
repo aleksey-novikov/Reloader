@@ -22,10 +22,10 @@ import (
 // reusing the generic reconciler via a ResolveChange hook.
 type SecretProviderClassReconciler = ResourceReconciler[*csiv1.SecretProviderClassPodStatus]
 
-// NewSecretProviderClassReconciler builds the reconciler. apiReader (non-cached)
-// looks up the parent SecretProviderClass without starting a second informer.
-func NewSecretProviderClassReconciler(deps ResourceReconcilerDeps, apiReader client.Reader) *SecretProviderClassReconciler {
-	deps.APIReader = apiReader
+// NewSecretProviderClassReconciler builds the reconciler. deps.APIReader, a
+// non-cached reader, looks up the parent SecretProviderClass without starting a
+// second informer - the same reader the CiliumNodeConfig reconciler is given.
+func NewSecretProviderClassReconciler(deps ResourceReconcilerDeps) *SecretProviderClassReconciler {
 	return NewResourceReconciler(
 		deps,
 		ResourceConfig[*csiv1.SecretProviderClassPodStatus]{

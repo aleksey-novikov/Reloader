@@ -110,18 +110,26 @@ func (s *EnvVarStrategy) removeEnvVar(container *corev1.Container, name string) 
 }
 
 func (s *EnvVarStrategy) envVarName(resourceName string, resourceType matcher.ResourceType) string {
-	var postfix string
+	return EnvVarPrefix + convertToEnvVarName(resourceName) + "_" + envVarPostfix(resourceType)
+}
+
+// envVarPostfix names the part of the variable identifying the kind of source. A type
+// Reloader does not know falls back to its own name rather than an empty postfix, which
+// would leave a trailing underscore and let two different source types of the same name
+// share one variable.
+func envVarPostfix(resourceType matcher.ResourceType) string {
 	switch resourceType {
 	case matcher.ResourceTypeConfigMap:
-		postfix = ConfigmapEnvVarPostfix
+		return ConfigmapEnvVarPostfix
 	case matcher.ResourceTypeSecret:
-		postfix = SecretEnvVarPostfix
+		return SecretEnvVarPostfix
 	case matcher.ResourceTypeSecretProviderClass:
-		postfix = SecretProviderClassEnvVarPostfix
+		return SecretProviderClassEnvVarPostfix
 	case matcher.ResourceTypeCiliumNodeConfig:
-		postfix = CiliumNodeConfigEnvVarPostfix
+		return CiliumNodeConfigEnvVarPostfix
+	default:
+		return convertToEnvVarName(string(resourceType))
 	}
-	return EnvVarPrefix + convertToEnvVarName(resourceName) + "_" + postfix
 }
 
 func convertToEnvVarName(text string) string {

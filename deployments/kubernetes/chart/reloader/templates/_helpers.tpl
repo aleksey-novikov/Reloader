@@ -331,8 +331,11 @@ the rule set is defined once. Expects the root context ($) as its argument.
       - get
       - watch
   # A CiliumNodeConfig is reloaded by deleting the pods of matched workloads that
-  # run on a node the resource selects. Reading nodes needs a cluster-scoped grant,
-  # which the ClusterRole adds; watch the CiliumNodeConfigs in a namespace with this Role.
+  # run on a node the resource selects. This Role grants the pod delete and the
+  # ciliumnodeconfigs watch. Reading nodes is cluster-scoped and cannot be granted
+  # here, so a CiliumNodeConfig that sets spec.nodeSelector is only restartable when
+  # the release also renders a ClusterRole (reloader.watchGlobally=true); in
+  # namespace-scoped mode Reloader reports that it cannot read nodes.
   - apiGroups:
       - ""
     resources:

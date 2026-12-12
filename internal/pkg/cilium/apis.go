@@ -28,17 +28,6 @@ const (
 	APIVersionV2Alpha1 = "v2alpha1"
 )
 
-// SchemeGroupVersion is the group/version of the preferred CiliumNodeConfig
-// version. The same types serve both cilium.io/v2 and cilium.io/v2alpha1.
-var SchemeGroupVersion = schema.GroupVersion{Group: APIGroup, Version: APIVersionV2}
-
-// Resource returns the pluralized resource name in Cilium's API group.
-func Resource(resource string) schema.GroupResource {
-	return SchemeGroupVersion.WithResource(resource).GroupResource()
-}
-
-// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
-
 // CiliumNodeConfig is a collection of key-value pairs that Cilium applies as
 // agent configuration to the nodes selected by the spec.
 type CiliumNodeConfig struct {
@@ -47,8 +36,6 @@ type CiliumNodeConfig struct {
 
 	Spec CiliumNodeConfigSpec `json:"spec,omitempty"`
 }
-
-// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 
 // CiliumNodeConfigList is a list of CiliumNodeConfig resources.
 type CiliumNodeConfigList struct {
@@ -67,6 +54,10 @@ type CiliumNodeConfigSpec struct {
 	// or missing selector matches every node.
 	NodeSelector *metav1.LabelSelector `json:"nodeSelector,omitempty"`
 }
+
+// DeepCopyInto/DeepCopy/DeepCopyObject are hand-written, not generated: there is no
+// deepcopy-gen target in the Makefile, so they must be updated by hand whenever a
+// field is added to the types above.
 
 func (in *CiliumNodeConfig) DeepCopyInto(out *CiliumNodeConfig) {
 	*out = *in
@@ -151,8 +142,9 @@ func GroupVersionKind(version string) schema.GroupVersionKind {
 	return schema.GroupVersionKind{Group: APIGroup, Version: version, Kind: CiliumNodeConfigKind}
 }
 
-// AddToScheme registers the Cilium types with a runtime scheme using the
-// preferred API version.
+// AddToScheme registers the Cilium types with a runtime scheme using the preferred
+// API version. Production code must use AddToSchemeForVersion with the version
+// detection returned, since a cluster may only serve cilium.io/v2alpha1.
 func AddToScheme(scheme *runtime.Scheme) error {
 	return AddToSchemeForVersion(scheme, APIVersionV2)
 }

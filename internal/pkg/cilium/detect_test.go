@@ -15,56 +15,6 @@ func newFakeDiscovery(resources []*metav1.APIResourceList) *fake.FakeDiscovery {
 	}
 }
 
-func TestHasCiliumSupportV2(t *testing.T) {
-	d := newFakeDiscovery([]*metav1.APIResourceList{
-		{
-			GroupVersion: "cilium.io/v2",
-			APIResources: []metav1.APIResource{
-				{Name: "ciliumnodes"},
-				{Name: "ciliumnodeconfigs"},
-			},
-		},
-	})
-	if !HasCiliumSupport(d, logr.Discard()) {
-		t.Fatal("expected Cilium support detected via cilium.io/v2")
-	}
-}
-
-func TestHasCiliumSupportV2Alpha1Fallback(t *testing.T) {
-	d := newFakeDiscovery([]*metav1.APIResourceList{
-		{
-			GroupVersion: "cilium.io/v2alpha1",
-			APIResources: []metav1.APIResource{
-				{Name: "ciliumnodeconfigs"},
-			},
-		},
-	})
-	if !HasCiliumSupport(d, logr.Discard()) {
-		t.Fatal("expected Cilium support detected via cilium.io/v2alpha1")
-	}
-}
-
-func TestHasCiliumSupportFalseWhenResourceMissing(t *testing.T) {
-	d := newFakeDiscovery([]*metav1.APIResourceList{
-		{
-			GroupVersion: "cilium.io/v2",
-			APIResources: []metav1.APIResource{
-				{Name: "ciliumnodes"},
-			},
-		},
-	})
-	if HasCiliumSupport(d, logr.Discard()) {
-		t.Fatal("expected Cilium support not detected without ciliumnodeconfigs")
-	}
-}
-
-func TestHasCiliumSupportFalseWithoutCilium(t *testing.T) {
-	d := newFakeDiscovery(nil)
-	if HasCiliumSupport(d, logr.Discard()) {
-		t.Fatal("expected Cilium support not detected without Cilium CRDs")
-	}
-}
-
 func TestDetectAPIVersionPrefersV2(t *testing.T) {
 	d := newFakeDiscovery([]*metav1.APIResourceList{
 		{
@@ -97,6 +47,21 @@ func TestDetectAPIVersionFallsBackToV2Alpha1(t *testing.T) {
 
 func TestDetectAPIVersionNotFound(t *testing.T) {
 	version, ok := DetectAPIVersion(newFakeDiscovery(nil), logr.Discard())
+	if ok || version != "" {
+		t.Fatalf("DetectAPIVersion = (%q, %v), want (\"\", false)", version, ok)
+	}
+}
+
+// A cluster running Cilium but without the CiliumNodeConfig CRD must not enable the
+// integration, otherwise the informer would fail on every list.
+func TestDetectAPIVersionOtherCiliumResourcesOnly(t *testing.T) {
+	d := newFakeDiscovery([]*metav1.APIResourceList{
+		{
+			GroupVersion: "cilium.io/v2",
+			APIResources: []metav1.APIResource{{Name: "ciliumnodes"}},
+		},
+	})
+	version, ok := DetectAPIVersion(d, logr.Discard())
 	if ok || version != "" {
 		t.Fatalf("DetectAPIVersion = (%q, %v), want (\"\", false)", version, ok)
 	}

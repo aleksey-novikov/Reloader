@@ -341,6 +341,10 @@ spec:
           - "--pause-deployment-time-annotation"
           - "{{ .Values.reloader.custom_annotations.pauseTime }}"
             {{- end }}
+            {{- if .Values.reloader.custom_annotations.last_restarted_from }}
+          - "--last-restarted-from-annotation"
+          - "{{ .Values.reloader.custom_annotations.last_restarted_from }}"
+            {{- end }}
             {{- if .Values.reloader.webhookUrl }}
           - "--webhook-url"
           - "{{ .Values.reloader.webhookUrl }}"

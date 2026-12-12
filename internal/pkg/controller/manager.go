@@ -25,6 +25,7 @@ import (
 	"github.com/stakater/Reloader/internal/pkg/webhook"
 	"github.com/stakater/Reloader/internal/pkg/workload"
 	"github.com/stakater/Reloader/pkg/config"
+	"github.com/stakater/Reloader/pkg/matcher"
 )
 
 var runtimeScheme = runtime.NewScheme()
@@ -33,21 +34,32 @@ func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(runtimeScheme))
 }
 
+// OptionalSchemes says which optional workload/resource types to register with the
+// manager's scheme. It is a struct rather than a list of booleans because the set grows
+// and a call site of four positional arguments cannot say which switch it is flipping.
+type OptionalSchemes struct {
+	ArgoRolloutsEnabled     bool
+	DeploymentConfigEnabled bool
+	CSIIntegrationEnabled   bool
+
+	// CiliumNodeConfigAPIVersion is the Cilium API version serving CiliumNodeConfig in
+	// the cluster; an empty value disables the integration.
+	CiliumNodeConfigAPIVersion string
+}
+
 // AddOptionalSchemes adds optional workload/resource type schemes if enabled.
-// ciliumNodeConfigAPIVersion is the Cilium API version serving CiliumNodeConfig
-// in the cluster; an empty value disables the integration.
-func AddOptionalSchemes(argoRolloutsEnabled, deploymentConfigEnabled, csiEnabled bool, ciliumNodeConfigAPIVersion string) {
-	if argoRolloutsEnabled {
+func AddOptionalSchemes(opts OptionalSchemes) {
+	if opts.ArgoRolloutsEnabled {
 		utilruntime.Must(argorolloutsv1alpha1.AddToScheme(runtimeScheme))
 	}
-	if deploymentConfigEnabled {
+	if opts.DeploymentConfigEnabled {
 		utilruntime.Must(openshiftv1.AddToScheme(runtimeScheme))
 	}
-	if csiEnabled {
+	if opts.CSIIntegrationEnabled {
 		utilruntime.Must(csiv1.AddToScheme(runtimeScheme))
 	}
-	if ciliumNodeConfigAPIVersion != "" {
-		utilruntime.Must(cilium.AddToSchemeForVersion(runtimeScheme, ciliumNodeConfigAPIVersion))
+	if opts.CiliumNodeConfigAPIVersion != "" {
+		utilruntime.Must(cilium.AddToSchemeForVersion(runtimeScheme, opts.CiliumNodeConfigAPIVersion))
 	}
 }
 
@@ -177,7 +189,7 @@ func SetupReconcilers(mgr ctrl.Manager, cfg *config.Config, log logr.Logger, col
 	}
 
 	// Setup ConfigMap reconciler
-	if !cfg.IsResourceIgnored("configmaps") {
+	if !cfg.IsResourceIgnored(matcher.ResourceTypeConfigMap.Plural()) {
 		cmReconciler := NewConfigMapReconciler(
 			mgr.GetClient(),
 			log.WithName("configmap-reconciler"),
@@ -197,7 +209,7 @@ func SetupReconcilers(mgr ctrl.Manager, cfg *config.Config, log logr.Logger, col
 	}
 
 	// Setup Secret reconciler
-	if !cfg.IsResourceIgnored("secrets") {
+	if !cfg.IsResourceIgnored(matcher.ResourceTypeSecret.Plural()) {
 		secretReconciler := NewSecretReconciler(
 			mgr.GetClient(),
 			log.WithName("secret-reconciler"),
@@ -221,6 +233,7 @@ func SetupReconcilers(mgr ctrl.Manager, cfg *config.Config, log logr.Logger, col
 		spcReconciler := NewSecretProviderClassReconciler(
 			ResourceReconcilerDeps{
 				Client:         mgr.GetClient(),
+				APIReader:      mgr.GetAPIReader(),
 				Log:            log.WithName("secretproviderclass-reconciler"),
 				Config:         cfg,
 				ReloadService:  reloadService,
@@ -232,7 +245,6 @@ func SetupReconcilers(mgr ctrl.Manager, cfg *config.Config, log logr.Logger, col
 				PauseHandler:   pauseHandler,
 				NamespaceCache: nsCache,
 			},
-			mgr.GetAPIReader(),
 		)
 		if err := SetupSecretProviderClassReconciler(mgr, spcReconciler); err != nil {
 			return fmt.Errorf("setting up secretproviderclass reconciler: %w", err)
@@ -241,7 +253,7 @@ func SetupReconcilers(mgr ctrl.Manager, cfg *config.Config, log logr.Logger, col
 	}
 
 	// Setup CiliumNodeConfig reconciler (Cilium integration)
-	if cfg.CiliumNodeConfigIntegrationEnabled && !cfg.IsResourceIgnored(cilium.CiliumNodeConfigResource) {
+	if cfg.CiliumNodeConfigIntegrationEnabled && !cfg.IsResourceIgnored(matcher.ResourceTypeCiliumNodeConfig.Plural()) {
 		cncReconciler := NewCiliumNodeConfigReconciler(
 			ResourceReconcilerDeps{
 				Client:         mgr.GetClient(),

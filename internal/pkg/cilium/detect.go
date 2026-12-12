@@ -33,10 +33,3 @@ func DetectAPIVersion(client discovery.DiscoveryInterface, log logr.Logger) (str
 
 	return "", false
 }
-
-// HasCiliumSupport reports whether the cluster serves the Cilium
-// ciliumnodeconfigs resource.
-func HasCiliumSupport(client discovery.DiscoveryInterface, log logr.Logger) bool {
-	_, ok := DetectAPIVersion(client, log)
-	return ok
-}

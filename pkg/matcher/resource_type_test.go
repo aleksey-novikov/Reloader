@@ -2,6 +2,8 @@ package matcher
 
 import (
 	"testing"
+
+	"github.com/stakater/Reloader/pkg/config"
 )
 
 func TestResourceType_Kind(t *testing.T) {
@@ -42,5 +44,51 @@ func TestResourceTypeCiliumNodeConfigKind(t *testing.T) {
 	}
 	if string(ResourceTypeCiliumNodeConfig) != "ciliumnodeconfig" {
 		t.Fatalf("value = %q, want ciliumnodeconfig", ResourceTypeCiliumNodeConfig)
+	}
+}
+
+func TestResourceType_Plural(t *testing.T) {
+	tests := []struct {
+		name         string
+		resourceType ResourceType
+		want         string
+	}{
+		{"configmap", ResourceTypeConfigMap, "configmaps"},
+		{"secret", ResourceTypeSecret, "secrets"},
+		{"secretproviderclass", ResourceTypeSecretProviderClass, "secretproviderclasses"},
+		{"ciliumnodeconfig", ResourceTypeCiliumNodeConfig, "ciliumnodeconfigs"},
+		{"unknown", ResourceType("unknown"), "unknowns"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.resourceType.Plural(); got != tt.want {
+				t.Errorf("ResourceType(%q).Plural() = %q, want %q", tt.resourceType, got, tt.want)
+			}
+		})
+	}
+}
+
+// Every ResourceType must be spellable in --resources-to-ignore, which validates its
+// values against config.KnownResources.
+func TestResourceTypePluralsAreKnownResources(t *testing.T) {
+	known := config.KnownResources()
+	for _, resourceType := range []ResourceType{
+		ResourceTypeConfigMap,
+		ResourceTypeSecret,
+		ResourceTypeSecretProviderClass,
+		ResourceTypeCiliumNodeConfig,
+	} {
+		plural := resourceType.Plural()
+		found := false
+		for _, name := range known {
+			if name == plural {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("Plural() = %q is not accepted by --resources-to-ignore (known: %v)", plural, known)
+		}
 	}
 }

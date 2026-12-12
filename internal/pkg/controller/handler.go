@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
@@ -38,6 +39,12 @@ type ReloadHandler struct {
 
 	// PodRestartPollInterval is how often readiness is checked while waiting.
 	PodRestartPollInterval time.Duration
+
+	// LastRestartedFromAnnotation is the annotation, on the workload itself, holding
+	// the restart markers written by the pod-deletion reload path. It is the
+	// config.Config.Annotations.LastRestartedFrom key, so a custom annotation set can
+	// rename it like every other Reloader annotation.
+	LastRestartedFromAnnotation string
 }
 
 // Process handles the reload workflow: list workloads, get decisions, webhook or apply.
@@ -88,10 +95,40 @@ func (h *ReloadHandler) Process(
 		return h.sendWebhook(ctx, resourceName, namespace, resourceType, decisions, log)
 	}
 
-	h.applyReloads(ctx, resourceName, namespace, resourceType, decisions, log)
-	return ctrl.Result{}, nil
+	return h.applyReloads(ctx, resourceName, namespace, resourceType, decisions, log)
 }
 
+// reloadAction returns the mechanism a resource type's reload uses, so a webhook
+// receiver can tell a rollout from a pod restart.
+func reloadAction(resourceType matcher.ResourceType) string {
+	if resourceType == matcher.ResourceTypeCiliumNodeConfig {
+		return webhook.ActionPodRestart
+	}
+	return webhook.ActionRollout
+}
+
+// renderNodeSelector renders a node selector for a webhook payload. An absent or
+// empty selector matches every node and is reported as an empty string.
+func renderNodeSelector(selector *metav1.LabelSelector) string {
+	if selector == nil {
+		return ""
+	}
+	// The selector has already been through the reload path's validation, so a
+	// conversion error here can only come from a payload built for another reason.
+	converted, err := metav1.LabelSelectorAsSelector(selector)
+	if err != nil {
+		return ""
+	}
+	if converted.Empty() {
+		return ""
+	}
+	return converted.String()
+}
+
+// sendWebhook reports the reload to the configured endpoint instead of carrying it
+// out. The endpoint owner decides what to do with it, so nothing in the cluster is
+// touched - not even for a resource whose reload Reloader would otherwise perform by
+// deleting pods.
 func (h *ReloadHandler) sendWebhook(
 	ctx context.Context,
 	resourceName, namespace string,
@@ -101,6 +138,7 @@ func (h *ReloadHandler) sendWebhook(
 ) (ctrl.Result, error) {
 	var workloads []webhook.WorkloadInfo
 	var hash string
+	var nodeSelector *metav1.LabelSelector
 	for _, d := range decisions {
 		workloads = append(
 			workloads, webhook.WorkloadInfo{
@@ -112,6 +150,9 @@ func (h *ReloadHandler) sendWebhook(
 		if hash == "" {
 			hash = d.Hash
 		}
+		if nodeSelector == nil {
+			nodeSelector = d.NodeSelector
+		}
 	}
 
 	payload := webhook.Payload{
@@ -121,6 +162,8 @@ func (h *ReloadHandler) sendWebhook(
 		ResourceType: string(resourceType),
 		Hash:         hash,
 		Timestamp:    time.Now().UTC(),
+		Action:       reloadAction(resourceType),
+		NodeSelector: renderNodeSelector(nodeSelector),
 		Workloads:    workloads,
 	}
 
@@ -143,22 +186,25 @@ func (h *ReloadHandler) sendWebhook(
 	return ctrl.Result{}, nil
 }
 
+// applyReloads carries out the reload of every matched workload. A result is returned
+// when a reload needs another look later; an error is returned only when nothing was
+// attempted, so the reconcile is retried.
 func (h *ReloadHandler) applyReloads(
 	ctx context.Context,
 	resourceName, resourceNamespace string,
 	resourceType matcher.ResourceType,
 	decisions []reload.ReloadDecision,
 	log logr.Logger,
-) {
+) (ctrl.Result, error) {
 	// Carry this reconcile's logger, and the resource context it already holds, into
 	// the update helpers rather than letting them pick up the manager's own logger.
 	ctx = logf.IntoContext(ctx, log)
 
 	// CiliumNodeConfig scopes its data to a set of nodes, so reloading it means
 	// restarting the pods that run on those nodes instead of editing pod templates.
+	// The pause annotations are part of a rollout, so they have no effect here.
 	if resourceType == matcher.ResourceTypeCiliumNodeConfig {
-		h.restartPods(ctx, resourceName, resourceNamespace, resourceType, decisions, log)
-		return
+		return h.restartPods(ctx, resourceName, resourceNamespace, resourceType, decisions, log)
 	}
 
 	for _, decision := range decisions {
@@ -224,4 +270,6 @@ func (h *ReloadHandler) applyReloads(
 			h.Collectors.RecordAction(string(decision.Workload.Kind()), "no_change", actionLatency)
 		}
 	}
+
+	return ctrl.Result{}, nil
 }

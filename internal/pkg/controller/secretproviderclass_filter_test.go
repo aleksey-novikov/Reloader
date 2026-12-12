@@ -31,7 +31,6 @@ func TestSecretProviderClassReconciler_FilterIgnoresResourceLabelSelector(t *tes
 			Log:           logr.Discard(),
 			ReloadService: reload.NewService(cfg, logr.Discard()),
 		},
-		nil,
 	)
 
 	// SPCPS with a changed status and NO matching label.

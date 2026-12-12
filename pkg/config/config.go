@@ -100,6 +100,11 @@ type AnnotationConfig struct {
 	PausePeriod                string `json:"pausePeriod"`
 	PausedAt                   string `json:"pausedAt"`
 	LastReloadedFrom           string `json:"lastReloadedFrom"`
+	// LastRestartedFrom records, on the workload itself, the sources its pods were
+	// last restarted for. Unlike LastReloadedFrom it is not on the pod template: it
+	// backs the pod-deletion reload path (CiliumNodeConfig), which never edits the
+	// template, and keeps a replayed event from deleting the same pods twice.
+	LastRestartedFrom string `json:"lastRestartedFrom"`
 }
 
 // AlertingConfig holds configuration for alerting integrations.
@@ -190,6 +195,7 @@ func DefaultAnnotations() AnnotationConfig {
 		PausePeriod:                "deployment.reloader.stakater.com/pause-period",
 		PausedAt:                   "deployment.reloader.stakater.com/paused-at",
 		LastReloadedFrom:           "reloader.stakater.com/last-reloaded-from",
+		LastRestartedFrom:          "reloader.stakater.com/last-restarted-from",
 	}
 }
 

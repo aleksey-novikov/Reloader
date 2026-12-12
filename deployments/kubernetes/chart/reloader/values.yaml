@@ -241,6 +241,7 @@ reloader:
       #    ALERT_SINK: alert_sink_key
       #    ALERT_WEBHOOK_URL: alert_webhook_key
       #    ALERT_ADDITIONAL_INFO: alert_additional_info_key
+      #    last_restarted_from: "my.company.com/last-restarted-from"
 
     # Liveness and readiness probe timeout values.
     livenessProbe: {}
@@ -316,6 +317,7 @@ reloader:
   #     ciliumnodeconfig: "my.company.com/ciliumnodeconfig"
   #     ciliumnodeconfig_auto: "my.company.com/ciliumnodeconfig-auto"
   #     ciliumnodeconfig_exclude: "my.company.com/ciliumnodeconfig-exclude"
+  #     last_restarted_from: "my.company.com/last-restarted-from"
   #     ignore: "my.company.com/reloader-ignore"
   custom_annotations: {}
 
