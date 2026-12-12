@@ -204,6 +204,9 @@ func (r *ResourceReconciler[T]) reloadHandler() *ReloadHandler {
 			EventRecorder: r.EventRecorder,
 			Alerter:       r.Alerter,
 			PauseHandler:  r.PauseHandler,
+
+			PodRestartTimeout:      r.Config.PodRestartTimeout,
+			PodRestartPollInterval: r.Config.PodRestartPollInterval,
 		}
 	}
 	return r.handler

@@ -325,7 +325,9 @@ Reloader hashes the meaningful parts of a `CiliumNodeConfig` — every `spec.def
 
 1. lists the nodes of the cluster and matches them against `spec.nodeSelector` (an absent or empty selector matches every node);
 2. finds the pods the workload owns (directly, or through its ReplicaSets, ReplicationControllers or Jobs) that are scheduled on one of those nodes;
-3. deletes those pods, letting the workload controller recreate them with the new agent configuration in place.
+3. deletes those pods one at a time, letting the workload controller recreate them with the new agent configuration in place.
+
+The pods are deleted **one at a time**: after deleting a pod, Reloader waits until the workload has replaced it with a pod that is `Ready` before deleting the next one, so the workload keeps serving traffic while it restarts. `--pod-restart-timeout` (default `300s`) bounds that wait and `--pod-restart-poll-interval` (default `2s`) sets how often readiness is checked. Set `--pod-restart-timeout=0` to delete every matching pod at once. If a replacement never becomes ready, Reloader logs an error, records the `wait_pod_ready` error metric and leaves the remaining pods of that workload alone.
 
 The pod template is **not** touched: `--reload-strategy` is ignored for `CiliumNodeConfig`, no `STAKATER_*` env var is injected and no `reloader.stakater.com/last-reloaded-from` annotation is written, so no rollout is triggered beyond the pods that actually run on a selected node. Pods that are already terminating, and pods that already finished (completed job pods), are left alone.
 
@@ -459,6 +461,8 @@ These flags let you customize Reloader's behavior globally, at the Reloader cont
 | `--reload-on-delete=true` | Reload workloads when a watched ConfigMap or Secret is deleted |
 | `--auto-reload-all=true` | Automatically reload all workloads unless opted out (`auto: "false"`) |
 | `--reload-strategy=env-vars` | Strategy to use for triggering reload (`env-vars` or `annotations`) |
+| `--pod-restart-timeout=300s` | How long a restarted pod has to be replaced by a ready pod before the next pod of the same workload is restarted. Set to `0` to restart all pods at once |
+| `--pod-restart-poll-interval=2s` | How often readiness of a restarted pod is checked |
 | `--log-format=json` | Enable JSON-formatted logs for better machine readability |
 
 ##### Reload Strategies

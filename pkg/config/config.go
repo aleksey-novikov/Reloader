@@ -24,6 +24,15 @@ const (
 	ArgoRolloutStrategyRollout ArgoRolloutStrategy = "rollout"
 )
 
+const (
+	// defaultPodRestartTimeout is how long a restarted pod is given to become ready
+	// before the next pod of the same workload is restarted.
+	defaultPodRestartTimeout = 300 * time.Second
+
+	// defaultPodRestartPollInterval is how often readiness of a restarted pod is checked.
+	defaultPodRestartPollInterval = 2 * time.Second
+)
+
 // Config holds all configuration for Reloader.
 type Config struct {
 	Annotations                        AnnotationConfig    `json:"annotations"`
@@ -59,6 +68,13 @@ type Config struct {
 	LeaderElection    LeaderElectionConfig `json:"leaderElection"`
 	WatchedNamespaces []string             `json:"watchedNamespaces,omitempty"`
 	SyncPeriod        time.Duration        `json:"syncPeriod"`
+
+	// PodRestartTimeout is how long to wait for a restarted pod to become ready
+	// before restarting the next pod of the workload.
+	PodRestartTimeout time.Duration `json:"podRestartTimeout"`
+
+	// PodRestartPollInterval is how often readiness of a restarted pod is checked.
+	PodRestartPollInterval time.Duration `json:"podRestartPollInterval"`
 }
 
 // AnnotationConfig holds customizable annotation keys.
@@ -144,6 +160,9 @@ func NewDefault() *Config {
 		},
 		WatchedNamespaces: []string{},
 		SyncPeriod:        0,
+
+		PodRestartTimeout:      defaultPodRestartTimeout,
+		PodRestartPollInterval: defaultPodRestartPollInterval,
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/stakater/Reloader/internal/pkg/cilium"
 	"github.com/stakater/Reloader/internal/pkg/controller"
@@ -28,11 +29,25 @@ func newCiliumNodeConfigReconciler(
 	objects ...client.Object,
 ) (*controller.CiliumNodeConfigReconciler, client.Client) {
 	t.Helper()
+
+	return newCiliumNodeConfigReconcilerWithInterceptors(t, cfg, interceptor.Funcs{}, objects...)
+}
+
+// newCiliumNodeConfigReconcilerWithInterceptors is newCiliumNodeConfigReconciler with
+// interceptors on the fake client, used to simulate a controller replacing a deleted
+// pod with a ready one.
+func newCiliumNodeConfigReconcilerWithInterceptors(
+	t *testing.T,
+	cfg *config.Config,
+	interceptors interceptor.Funcs,
+	objects ...client.Object,
+) (*controller.CiliumNodeConfigReconciler, client.Client) {
+	t.Helper()
 	deps := newTestDeps(t, cfg)
 	for _, obj := range objects {
 		deps.client = deps.client.WithObjects(obj)
 	}
-	cl := deps.client.Build()
+	cl := deps.client.WithInterceptorFuncs(interceptors).Build()
 
 	return controller.NewCiliumNodeConfigReconciler(
 		controller.ResourceReconcilerDeps{
@@ -291,11 +306,30 @@ func TestCiliumNodeConfigReconciler_RepeatedEventDoesNotRestartTwice(t *testing.
 	replacement := newOwnedPod(
 		"pod-2", "node-1", ownerRef("Deployment", "test-deployment", "deploy-1"),
 	)
+	rsOwner := ownerRef("Deployment", "test-deployment", "deploy-1")
+
+	cfg.PodRestartTimeout = 10 * time.Second
+	cfg.PodRestartPollInterval = 5 * time.Millisecond
 
 	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, ciliumNodeSelector())
 	node := newTestNode("node-1", map[string]string{"pool": "cilium"})
 
-	reconciler, cl := newCiliumNodeConfigReconciler(t, cfg, deployment, pod, replacement, node, cnc)
+	// Both pods are restarted one after another, so each deletion has to be followed
+	// by a ready replacement.
+	interceptors := interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if err := c.Delete(ctx, obj, opts...); err != nil {
+				return err
+			}
+
+			replacement := markPodReady(newOwnedPod(obj.GetName()+"-replacement", "node-1", rsOwner))
+			replacement.UID = types.UID(obj.GetName() + "-replacement")
+
+			return c.Create(ctx, replacement)
+		},
+	}
+
+	reconciler, cl := newCiliumNodeConfigReconcilerWithInterceptors(t, cfg, interceptors, deployment, pod, replacement, node, cnc)
 	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
 
 	if podStillExists(t, cl, "pod-1") || podStillExists(t, cl, "pod-2") {
@@ -360,6 +394,206 @@ func TestCiliumNodeConfigReconciler_DaemonSetRestartsPodsOnSelectedNodes(t *test
 	if podStillExists(t, cl, "ds-pod") {
 		t.Error("expected pod of matched daemonset to be deleted")
 	}
+}
+
+// TestCiliumNodeConfigReconciler_RollingRestartWaitsForReplacementReady verifies that
+// the pods of a workload are restarted one at a time: the second pod is only deleted
+// once the replacement of the first one is ready.
+func TestCiliumNodeConfigReconciler_RollingRestartWaitsForReplacementReady(t *testing.T) {
+	cfg := config.NewDefault()
+	cfg.PodRestartTimeout = 10 * time.Second
+	cfg.PodRestartPollInterval = 5 * time.Millisecond
+
+	deployment := testutil.NewDeployment("test-deployment", "default", map[string]string{
+		cfg.Annotations.CiliumNodeConfigAuto: "true",
+	})
+	deployment.UID = "deploy-1"
+
+	rs := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            "test-deployment-abc",
+			Namespace:       "default",
+			UID:             "rs-1",
+			OwnerReferences: []metav1.OwnerReference{ownerRef("Deployment", "test-deployment", "deploy-1")},
+		},
+	}
+
+	rsOwner := ownerRef("ReplicaSet", "test-deployment-abc", "rs-1")
+	podA := newOwnedPod("pod-1", "node-1", rsOwner)
+	podB := newOwnedPod("pod-2", "node-1", rsOwner)
+
+	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, ciliumNodeSelector())
+
+	// The fake client has no controller to recreate a deleted pod, so the interceptors
+	// play the ReplicaSet: the replacement of the deleted pod appears unready on the
+	// first look, and only becomes ready on the second one.
+	var polls int
+
+	interceptors := interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if err := c.Delete(ctx, obj, opts...); err != nil {
+				return err
+			}
+
+			if obj.GetName() != "pod-2" {
+				return nil
+			}
+
+			// Deleting the second pod is only allowed after the first restart took
+			// effect, so a ready replacement must already be there.
+			podList := &corev1.PodList{}
+			if err := c.List(ctx, podList, client.InNamespace("default")); err != nil {
+				return err
+			}
+
+			for i := range podList.Items {
+				if podList.Items[i].Name == "pod-1-replacement" && isReady(&podList.Items[i]) {
+					return nil
+				}
+			}
+
+			t.Error("expected second pod not to be deleted before the replacement of the first one was ready")
+
+			return nil
+		},
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := list.(*corev1.PodList); !ok {
+				return c.List(ctx, list, opts...)
+			}
+
+			polls++
+
+			switch polls {
+			case 2:
+				replacement := newOwnedPod("pod-1-replacement", "node-1", rsOwner)
+				replacement.UID = "pod-1-replacement"
+
+				if err := c.Create(ctx, replacement); err != nil {
+					return err
+				}
+			case 3:
+				replacement := &corev1.Pod{}
+				key := client.ObjectKey{Namespace: "default", Name: "pod-1-replacement"}
+				if err := c.Get(ctx, key, replacement); err != nil {
+					return err
+				}
+
+				markPodReady(replacement)
+
+				if err := c.Status().Update(ctx, replacement); err != nil {
+					return err
+				}
+			}
+
+			return c.List(ctx, list, opts...)
+		},
+	}
+
+	reconciler, cl := newCiliumNodeConfigReconcilerWithInterceptors(
+		t, cfg, interceptors, deployment, rs, podA, podB,
+		newTestNode("node-1", map[string]string{"pool": "cilium"}), cnc,
+	)
+	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
+
+	if podStillExists(t, cl, "pod-1") || podStillExists(t, cl, "pod-2") {
+		t.Error("expected both pods to be deleted once each restart took effect")
+	}
+}
+
+// TestCiliumNodeConfigReconciler_RollingRestartStopsOnUnreadyReplacement verifies that
+// when a restarted pod is not replaced by a ready pod within the timeout, the
+// remaining pods of the workload are left alone.
+func TestCiliumNodeConfigReconciler_RollingRestartStopsOnUnreadyReplacement(t *testing.T) {
+	cfg := config.NewDefault()
+	cfg.PodRestartTimeout = 200 * time.Millisecond
+	cfg.PodRestartPollInterval = 10 * time.Millisecond
+
+	deployment := testutil.NewDeployment("test-deployment", "default", map[string]string{
+		cfg.Annotations.CiliumNodeConfigAuto: "true",
+	})
+	deployment.UID = "deploy-1"
+
+	rsOwner := ownerRef("Deployment", "test-deployment", "deploy-1")
+	podA := newOwnedPod("pod-1", "node-1", rsOwner)
+	podB := newOwnedPod("pod-2", "node-1", rsOwner)
+
+	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, ciliumNodeSelector())
+
+	// The replacement appears but never becomes ready.
+	interceptors := interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if err := c.Delete(ctx, obj, opts...); err != nil {
+				return err
+			}
+			if obj.GetName() != "pod-1" {
+				return nil
+			}
+
+			replacement := newOwnedPod("pod-1-replacement", "node-1", rsOwner)
+			replacement.UID = "pod-1-replacement"
+			replacement.Status.Conditions = []corev1.PodCondition{
+				{Type: corev1.PodReady, Status: corev1.ConditionFalse},
+			}
+
+			return c.Create(ctx, replacement)
+		},
+	}
+
+	reconciler, cl := newCiliumNodeConfigReconcilerWithInterceptors(
+		t, cfg, interceptors, deployment, podA, podB,
+		newTestNode("node-1", map[string]string{"pool": "cilium"}), cnc,
+	)
+	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
+
+	if podStillExists(t, cl, "pod-1") {
+		t.Error("expected the first pod to be deleted")
+	}
+	if !podStillExists(t, cl, "pod-2") {
+		t.Error("expected the remaining pod not to be deleted while the restart had not taken effect")
+	}
+}
+
+// TestCiliumNodeConfigReconciler_ZeroPodRestartTimeoutRestartsAllPodsAtOnce verifies
+// that a zero timeout disables the rolling wait, restarting every pod immediately.
+func TestCiliumNodeConfigReconciler_ZeroPodRestartTimeoutRestartsAllPodsAtOnce(t *testing.T) {
+	cfg := config.NewDefault()
+	cfg.PodRestartTimeout = 0
+
+	deployment := testutil.NewDeployment("test-deployment", "default", map[string]string{
+		cfg.Annotations.CiliumNodeConfigAuto: "true",
+	})
+	deployment.UID = "deploy-1"
+
+	rsOwner := ownerRef("Deployment", "test-deployment", "deploy-1")
+	podA := newOwnedPod("pod-1", "node-1", rsOwner)
+	podB := newOwnedPod("pod-2", "node-1", rsOwner)
+
+	cnc := newTestCiliumNodeConfig("default", map[string]string{"enable-l7-proxy": "true"}, ciliumNodeSelector())
+
+	reconciler, cl := newCiliumNodeConfigReconciler(
+		t, cfg, deployment, podA, podB, newTestNode("node-1", map[string]string{"pool": "cilium"}), cnc,
+	)
+	assertReconcileSuccess(t, reconciler, reconcileRequest("my-cnc", "default"))
+
+	if podStillExists(t, cl, "pod-1") || podStillExists(t, cl, "pod-2") {
+		t.Error("expected all pods to be deleted when the wait is disabled")
+	}
+}
+
+func markPodReady(pod *corev1.Pod) *corev1.Pod {
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+
+	return pod
+}
+
+func isReady(pod *corev1.Pod) bool {
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodReady {
+			return condition.Status == corev1.ConditionTrue
+		}
+	}
+
+	return false
 }
 
 func getDeployment(t *testing.T, cl client.Client, name string) *appsv1.Deployment {

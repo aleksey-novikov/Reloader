@@ -79,6 +79,13 @@ reloader:
   reloadOnCreate: false
   reloadOnDelete: false
   syncAfterRestart: false
+  # When Reloader restarts a workload by deleting pods (CiliumNodeConfig changes), it
+  # deletes one pod at a time and waits until the workload replaced it with a ready pod
+  # before deleting the next one. Both values are Go duration strings, for example "60s".
+  # Leave empty to keep the binary defaults (timeout 300s, poll interval 2s).
+  # Set the timeout to "0s" to delete every matching pod at once without waiting.
+  podRestartTimeout: ""
+  podRestartPollInterval: ""
   reloadStrategy: default # Set to default, env-vars or annotations
   ignoreNamespaces: "" # Comma separated list of namespaces to ignore
   namespaceSelector: "" # Comma separated list of k8s label selectors for namespaces selection

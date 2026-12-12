@@ -78,6 +78,16 @@ func BindFlags(fs *pflag.FlagSet, cfg *config.Config) {
 		"Trigger sync operation after restart",
 	)
 
+	// Restarting pods one at a time
+	fs.Duration(
+		"pod-restart-timeout", cfg.PodRestartTimeout,
+		"How long to wait for a restarted pod to be replaced by a ready pod before restarting the next pod of the workload. Set to 0 to restart all pods at once",
+	)
+	fs.Duration(
+		"pod-restart-poll-interval", cfg.PodRestartPollInterval,
+		"Duration between checks for a restarted pod being replaced by a ready pod",
+	)
+
 	// High availability / Leader election
 	fs.Bool(
 		"enable-ha", cfg.EnableHA,
@@ -344,6 +354,11 @@ func ApplyFlags(cfg *config.Config, log logr.Logger) error {
 	cfg.LeaderElection.RenewDeadline = v.GetDuration("leader-election-renew-deadline")
 	cfg.LeaderElection.RetryPeriod = v.GetDuration("leader-election-retry-period")
 	cfg.LeaderElection.ReleaseOnCancel = v.GetBool("leader-election-release-on-cancel")
+
+	// Pod restarts. A zero timeout is meaningful (restart every pod at once), so no
+	// default is restored here.
+	cfg.PodRestartTimeout = v.GetDuration("pod-restart-timeout")
+	cfg.PodRestartPollInterval = v.GetDuration("pod-restart-poll-interval")
 
 	// Annotations
 	cfg.Annotations.Auto = v.GetString("auto-annotation")

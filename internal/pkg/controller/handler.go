@@ -30,6 +30,14 @@ type ReloadHandler struct {
 	EventRecorder *events.Recorder
 	Alerter       alerting.Alerter
 	PauseHandler  *reload.PauseHandler
+
+	// PodRestartTimeout bounds how long a restarted pod is waited for to be replaced
+	// by a ready pod before the next pod of the same workload is restarted. A value
+	// of zero or less disables the wait, restarting all pods at once.
+	PodRestartTimeout time.Duration
+
+	// PodRestartPollInterval is how often readiness is checked while waiting.
+	PodRestartPollInterval time.Duration
 }
 
 // Process handles the reload workflow: list workloads, get decisions, webhook or apply.

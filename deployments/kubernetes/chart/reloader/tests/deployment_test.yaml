@@ -184,6 +184,39 @@ tests:
           path: spec.template.spec.containers[0].args
           content: "--leader-election-retry-period="
 
+  - it: passes the pod restart timings when set
+    set:
+      reloader:
+        podRestartTimeout: 45s
+        podRestartPollInterval: 500ms
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--pod-restart-timeout=45s"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--pod-restart-poll-interval=500ms"
+
+  # An empty timeout must not be rendered: the binary default (300s) has to survive,
+  # and only an explicit "0s" disables the wait between pod restarts.
+  - it: does not pass pod restart timings by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--pod-restart-timeout="
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--pod-restart-poll-interval="
+
+  - it: passes a zero pod restart timeout to restart all pods at once
+    set:
+      reloader:
+        podRestartTimeout: 0s
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--pod-restart-timeout=0s"
+
   - it: does not enable HA when only replicas is raised
     set:
       reloader:

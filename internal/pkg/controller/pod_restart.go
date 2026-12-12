@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/stakater/Reloader/internal/pkg/alerting"
@@ -192,7 +193,7 @@ func (h *ReloadHandler) restartWorkloadPods(
 		return 0, err
 	}
 
-	pods, err := h.podsToRestart(ctx, reader, w, nodeList, nodeSelector, log)
+	pods, ownerUIDs, err := h.podsToRestart(ctx, reader, w, nodeList, nodeSelector, log)
 	if err != nil {
 		return 0, err
 	}
@@ -201,6 +202,14 @@ func (h *ReloadHandler) restartWorkloadPods(
 		// Nothing to delete: no pod of this workload runs on a selected node. The
 		// change is still recorded so a replay does not rescan the workload.
 		return 0, markRestarted(ctx, h.Client, w, resourceType, resourceName, resourceNamespace, decision.Hash)
+	}
+
+	// UIDs of the pods about to be restarted. A pod that is already on the list is
+	// not evidence that a restart took effect, so the wait only accepts a pod that
+	// appeared after the deletion.
+	pendingUIDs := make(map[types.UID]struct{}, len(pods))
+	for _, pod := range pods {
+		pendingUIDs[pod.GetUID()] = struct{}{}
 	}
 
 	deleted := 0
@@ -218,14 +227,89 @@ func (h *ReloadHandler) restartWorkloadPods(
 		}
 
 		deleted++
+
+		// The last pod needs no wait: there is no next pod whose restart could be
+		// started before this one takes effect.
+		if i == len(pods)-1 {
+			break
+		}
+
+		if err := h.waitForReplacementReady(ctx, reader, pod, ownerUIDs, pendingUIDs, log); err != nil {
+			h.Collectors.RecordError("wait_pod_ready")
+			log.Error(
+				err,
+				"restarted pod was not replaced by a ready pod, leaving the remaining pods of the workload alone",
+				"pod", pod.Name,
+				"workload", w.GetName(),
+				"timeout", h.PodRestartTimeout,
+			)
+
+			break
+		}
 	}
 
 	return deleted, markRestarted(ctx, h.Client, w, resourceType, resourceName, resourceNamespace, decision.Hash)
 }
 
+// waitForReplacementReady waits until the owner of a deleted pod has replaced it with
+// a pod that is ready. Restarting one pod at a time keeps the workload available: the
+// next pod is only deleted once the previous restart actually took effect.
+func (h *ReloadHandler) waitForReplacementReady(
+	ctx context.Context,
+	reader client.Reader,
+	deleted *corev1.Pod,
+	ownerUIDs, pendingUIDs map[types.UID]struct{},
+	log logr.Logger,
+) error {
+	if h.PodRestartTimeout <= 0 {
+		return nil
+	}
+
+	interval := h.PodRestartPollInterval
+	if interval <= 0 {
+		interval = time.Second
+	}
+
+	return wait.PollUntilContextTimeout(ctx, interval, h.PodRestartTimeout, true, func(ctx context.Context) (bool, error) {
+		podList := &corev1.PodList{}
+		if err := reader.List(ctx, podList, client.InNamespace(deleted.Namespace)); err != nil {
+			return false, fmt.Errorf("unable to list pods in namespace %s: %w", deleted.Namespace, err)
+		}
+
+		for i := range podList.Items {
+			pod := &podList.Items[i]
+
+			// Only a pod the workload created after the deletion counts as evidence
+			// that this restart took effect.
+			if _, pending := pendingUIDs[pod.GetUID()]; pending {
+				continue
+			}
+
+			if !isOwnedByAny(pod.GetOwnerReferences(), ownerUIDs) {
+				continue
+			}
+
+			if pod.GetDeletionTimestamp() != nil || isPodFinished(pod) || !isPodReady(pod) {
+				continue
+			}
+
+			log.V(1).Info(
+				"restarted pod has been replaced by a ready pod",
+				"deletedPod", deleted.Name,
+				"replacement", pod.Name,
+			)
+
+			return true, nil
+		}
+
+		return false, nil
+	})
+}
+
 // podsToRestart returns the pods owned by the workload that run on a node matched by
-// nodeSelector. Pods already terminating, and pods that finished on their own, are
-// skipped: deleting a completed job pod would only destroy the record of a run.
+// nodeSelector, together with the UIDs its pods can be owned by. Pods already
+// terminating, and pods that finished on their own, are skipped: deleting a completed
+// job pod would only destroy the record of a run.
 func (h *ReloadHandler) podsToRestart(
 	ctx context.Context,
 	reader client.Reader,
@@ -233,15 +317,15 @@ func (h *ReloadHandler) podsToRestart(
 	nodeList *corev1.NodeList,
 	nodeSelector labels.Selector,
 	log logr.Logger,
-) ([]*corev1.Pod, error) {
+) ([]*corev1.Pod, map[types.UID]struct{}, error) {
 	ownerUIDs, err := podOwnerUIDs(ctx, reader, w)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	podList := &corev1.PodList{}
 	if err := reader.List(ctx, podList, client.InNamespace(w.GetNamespace())); err != nil {
-		return nil, fmt.Errorf("unable to list pods in namespace %s: %w", w.GetNamespace(), err)
+		return nil, nil, fmt.Errorf("unable to list pods in namespace %s: %w", w.GetNamespace(), err)
 	}
 
 	var pods []*corev1.Pod
@@ -269,7 +353,7 @@ func (h *ReloadHandler) podsToRestart(
 		pods = append(pods, pod)
 	}
 
-	return pods, nil
+	return pods, ownerUIDs, nil
 }
 
 // podOwnerUIDs returns the UIDs a pod of the workload can be owned by. Deployments
@@ -330,6 +414,17 @@ func isOwnedByAny(refs []metav1.OwnerReference, uids map[types.UID]struct{}) boo
 
 func isPodFinished(pod *corev1.Pod) bool {
 	return pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+}
+
+// isPodReady reports whether the pod's Ready condition is true.
+func isPodReady(pod *corev1.Pod) bool {
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodReady {
+			return condition.Status == corev1.ConditionTrue
+		}
+	}
+
+	return false
 }
 
 // nodeSelectorFor converts a source resource's node selector. A missing selector

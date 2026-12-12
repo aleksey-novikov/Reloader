@@ -3,6 +3,7 @@ package flags
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/spf13/pflag"
@@ -35,6 +36,8 @@ func TestBindFlags(t *testing.T) {
 		"reload-on-create",
 		"reload-on-delete",
 		"sync-after-restart",
+		"pod-restart-timeout",
+		"pod-restart-poll-interval",
 		"enable-ha",
 		"leader-election-id",
 		"leader-election-namespace",
@@ -110,6 +113,14 @@ func TestBindFlags_DefaultValues(t *testing.T) {
 	if cfg.LogLevel != "info" {
 		t.Errorf("LogLevel = %q, want %q", cfg.LogLevel, "info")
 	}
+
+	if cfg.PodRestartTimeout != 300*time.Second {
+		t.Errorf("PodRestartTimeout = %v, want %v", cfg.PodRestartTimeout, 300*time.Second)
+	}
+
+	if cfg.PodRestartPollInterval != 2*time.Second {
+		t.Errorf("PodRestartPollInterval = %v, want %v", cfg.PodRestartPollInterval, 2*time.Second)
+	}
 }
 
 func TestBindFlags_CustomValues(t *testing.T) {
@@ -127,6 +138,8 @@ func TestBindFlags_CustomValues(t *testing.T) {
 		"--webhook-url=https://example.com/hook",
 		"--enable-ha=true",
 		"--enable-pprof=true",
+		"--pod-restart-timeout=45s",
+		"--pod-restart-poll-interval=500ms",
 	}
 
 	if err := fs.Parse(args); err != nil {
@@ -163,6 +176,14 @@ func TestBindFlags_CustomValues(t *testing.T) {
 
 	if !cfg.EnablePProf {
 		t.Error("EnablePProf should be true")
+	}
+
+	if cfg.PodRestartTimeout != 45*time.Second {
+		t.Errorf("PodRestartTimeout = %v, want %v", cfg.PodRestartTimeout, 45*time.Second)
+	}
+
+	if cfg.PodRestartPollInterval != 500*time.Millisecond {
+		t.Errorf("PodRestartPollInterval = %v, want %v", cfg.PodRestartPollInterval, 500*time.Millisecond)
 	}
 }
 
